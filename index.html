@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>황금동 3D</title>
+  <style>
+    :root { --panel: rgba(18, 22, 30, 0.86); --text: #e8ecf2; --muted: #9aa4b2; --line: rgba(255,255,255,0.1); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; color: var(--text);
+      font: 13px/1.5 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+    #app { position: fixed; inset: 0; }
+    .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+      padding: 12px 14px; backdrop-filter: blur(6px); }
+    #info { top: 16px; left: 16px; width: 280px; max-height: calc(100vh - 32px); overflow-y: auto; }
+    .bus { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+    .bus-head { display: flex; justify-content: space-between; align-items: center; }
+    .bus-head label { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+    .sub-tg { font-weight: 400 !important; font-size: 12px; color: var(--muted); }
+    .bus-status { color: var(--muted); font-size: 11px; margin: 4px 0 6px; }
+    .routes { display: flex; flex-wrap: wrap; gap: 4px; }
+    .routes label { display: flex; align-items: center; cursor: pointer; }
+    .routes input { display: none; }
+    .routes input:not(:checked) + .chip { opacity: 0.3; }
+    .chip { display: inline-block; padding: 1px 7px; border-radius: 5px; color: #fff; font-weight: 700; font-size: 12px; }
+    .link { background: none; border: 0; color: #7cc7ff; cursor: pointer; font: inherit; font-size: 12px; }
+    #follow { top: 16px; left: 50%; transform: translateX(-50%); color: #bff3ff; }
+    .start-label { position: fixed; left: 0; top: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; padding: 4px 11px 5px;
+      border: 1px solid #ff8a80; border-radius: 8px; background: rgba(183, 28, 28, 0.92); color: #fff; font: inherit; cursor: pointer;
+      white-space: nowrap; line-height: 1.25; box-shadow: 0 2px 8px #0008; will-change: transform; margin-top: -6px; }
+    .start-label b { font-size: 13px; }
+    .start-label small { font-size: 10px; color: #ffcdd2; }
+    .start-label::after { content: ''; position: absolute; bottom: -6px; left: 50%; margin-left: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: rgba(183, 28, 28, 0.92); }
+    .start-label:hover { background: rgba(211, 47, 47, 0.95); }
+    .bld-labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+    .bl { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; padding: 2px 7px; border-radius: 6px;
+      background: rgba(18, 22, 30, 0.72); color: #fff; white-space: nowrap; line-height: 1.25; will-change: transform; }
+    .bl::after { content: ''; position: absolute; bottom: -4px; left: 50%; margin-left: -4px; border: 4px solid transparent; border-bottom: 0; border-top-color: rgba(18, 22, 30, 0.72); }
+    .bl b { font-size: 12px; font-weight: 600; }
+    .bl small { font-size: 10px; color: #b9c3d0; }
+    .bl-complex, .bl-school { padding: 3px 10px; border: 1px solid; }
+    .bl-complex { background: rgba(120, 72, 10, 0.82); border-color: #ffb347; }
+    .bl-complex::after { border-top-color: rgba(120, 72, 10, 0.82); }
+    .bl-school { background: rgba(22, 92, 52, 0.82); border-color: #6fdc8c; }
+    .bl-school::after { border-top-color: rgba(22, 92, 52, 0.82); }
+    .bl-complex b, .bl-school b { font-size: 13px; font-weight: 700; }
+    .bus-labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+    .bus-label { position: absolute; left: 0; top: 0; box-shadow: 0 1px 3px #0007; white-space: nowrap; will-change: transform; }
+    #info, #hud, #tip, #follow, #droneHud, #detail, #roadview { z-index: 2; }
+    .btn.rv { border-color: #ffcc0066; background: #3a3210; color: #ffe27a; }
+    .btn.rv:hover, .btn.rv.on { background: #544713; }
+    #roadview { left: 312px; bottom: 16px; width: 480px; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+    #roadview.big { width: min(1100px, calc(100vw - 340px)); }
+    #roadview header { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); }
+    #roadview header .sp { flex: 1; }
+    #roadview header .muted { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+    #roadview header button { background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; line-height: 1; padding: 2px 4px; }
+    #roadview header button:hover { color: var(--text); }
+    #roadview .rv-body { position: relative; height: 300px; background: #0b0e13; }
+    #roadview.big .rv-body { height: min(620px, calc(100vh - 140px)); }
+    #rvView { position: absolute; inset: 0; }
+    #rvMsg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 18px; color: var(--text); background: rgba(11, 14, 19, 0.92); font-size: 13px; line-height: 1.6; }
+    #rvMsg > div { max-width: 420px; text-align: left; }
+    #rvMsg code { background: #1c222c; padding: 0 4px; border-radius: 4px; }
+    #roadview footer { padding: 5px 12px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); }
+    @media (max-width: 700px) { #roadview, #roadview.big { left: 0; right: 0; width: auto; bottom: 0; } }
+    #detail { top: 16px; right: 16px; width: 330px; max-height: calc(100vh - 32px); overflow-y: auto; padding: 14px 16px; }
+    #detail .x { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; }
+    #detail .x:hover { color: var(--text); }
+    #detail h2 { margin: 6px 0 2px; font-size: 18px; padding-right: 20px; }
+    #detail h3 { margin: 14px 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+    #detail .d-sub { color: #ffc46b; font-size: 12px; }
+    #detail .d-rows { margin-top: 10px; display: grid; gap: 5px; }
+    #detail .d-rows div { display: grid; grid-template-columns: 64px 1fr; gap: 8px; }
+    #detail .d-rows span { color: var(--muted); }
+    #detail .d-rows b { font-weight: 500; }
+    #detail .muted { color: var(--muted); font-weight: 400; }
+    #detail code { font-size: 11px; }
+    #detail .d-list { display: flex; flex-wrap: wrap; gap: 4px; }
+    #detail .d-list span { background: #1c222c; border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 12px; }
+    #detail .stop { margin-bottom: 8px; }
+    #detail .chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+    #detail .chips .chip { cursor: default; }
+    #detail .d-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 12px; }
+    #detail .d-actions .rv { grid-column: 1 / -1; }
+    #detail .d-actions .btn { margin-top: 0; padding: 7px 4px; font-size: 12px; }
+    @media (max-width: 700px) { #detail { top: auto; bottom: 0; right: 0; left: 0; width: auto; max-height: 55vh; border-radius: 12px 12px 0 0; } }
+    #info h1 { margin: 0 0 2px; font-size: 16px; }
+    #info .sub { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+    #info .row { display: flex; justify-content: space-between; color: var(--muted); }
+    #info .row b { color: var(--text); font-weight: 600; }
+    .legend { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+    .legend span { display: flex; align-items: center; gap: 6px; }
+    .legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+    .controls { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
+    .controls label { display: flex; align-items: center; gap: 8px; }
+    .controls input[type=range] { flex: 1; }
+    .controls .indent { padding-left: 22px; color: var(--muted); }
+    .muted-n { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 28px; text-align: right; }
+    .controls select { flex: 1; background: #1c222c; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+    #tip { pointer-events: none; display: none; min-width: 180px; max-width: 260px; padding: 8px 10px; }
+    #tip .t { font-weight: 600; margin-bottom: 4px; }
+    #tip .k { color: var(--muted); }
+    #status { bottom: 16px; left: 50%; transform: translateX(-50%); color: var(--muted); }
+    .hint { color: var(--muted); font-size: 11px; margin-top: 8px; }
+    .btns { display: flex; gap: 6px; }
+    #droneHud { bottom: 16px; right: 16px; width: 320px; }
+    .dh-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-bottom: 6px; }
+    .dh-grid div { display: flex; justify-content: space-between; align-items: baseline; }
+    .dh-grid span { color: var(--muted); font-size: 12px; }
+    .dh-grid b { color: #ffd166; font-size: 16px; font-variant-numeric: tabular-nums; }
+    .dh-cam { color: #ffd166; font-size: 12px; margin-bottom: 8px; }
+    #droneHud .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+    .btn { margin-top: 10px; width: 100%; padding: 7px; border-radius: 7px; border: 1px solid #33d6ff66; background: #12303a; color: #bff3ff; font: inherit; font-weight: 600; cursor: pointer; }
+    .btn:hover { background: #18414e; }
+    #hud { bottom: 16px; right: 16px; width: 300px; }
+    #hud .hud-top { display: flex; gap: 12px; align-items: baseline; margin-bottom: 8px; }
+    #hud .hud-top b { font-size: 18px; color: #33d6ff; }
+    #hud .hud-top span { color: var(--text); font-variant-numeric: tabular-nums; }
+    #hud .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+    kbd { display: inline-block; min-width: 18px; padding: 0 4px; margin-right: 2px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: #1c222c; color: var(--text); font: 11px/16px inherit; text-align: center; }
+    @media (max-width: 600px) { #info { left: 16px; right: 16px; width: auto; } }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="info" class="panel">
+    <h1>대구 수성구 황금동</h1>
+    <div class="sub" id="bbox">—</div>
+    <div class="row">건물 <b id="nBld">—</b></div>
+    <div class="row">도로 <b id="nRoad">—</b></div>
+    <div class="row">지형 <b id="nTer">—</b></div>
+    <div class="row">높이 추정 건물 <b id="nEst">—</b></div>
+    <div class="legend" id="legend"></div>
+    <div class="controls">
+      <label><input type="checkbox" id="tgBld" checked /> 건물</label>
+      <label><input type="checkbox" id="tgRoad" checked /> 도로</label>
+      <label><input type="checkbox" id="tgBnd" checked /> 황금동 경계</label>
+      <label><input type="checkbox" id="tgNames" checked /> 건물 이름</label>
+      <label><input type="checkbox" id="tgStreet" checked /> 가로등·가로수·신호등</label>
+      <label class="indent" style="font-size:11px"><span id="tgStreetN"></span></label>
+      <label><input type="checkbox" id="tgCars" checked /> 차량 (승용차·택시)</label>
+      <label class="indent">대수 <span id="carCountV" class="muted-n">260</span><input type="range" id="carCount" min="0" max="1000" step="20" value="260" /></label>
+      <label><input type="checkbox" id="tgAO" checked /> 앰비언트 오클루전</label>
+      <label>색상 <select id="mode"><option value="real">사실적</option><option value="use">용도별</option></select></label>
+      <label>시간 <span id="timev">—</span><input type="range" id="time" min="5" max="21" step="0.25" value="15.5" /></label>
+    </div>
+    <div class="bus">
+      <div class="bus-head"><label><input type="checkbox" id="tgBus" checked /> 실시간 버스</label><label class="sub-tg"><input type="checkbox" id="tgRouteLine" checked /> 노선 경로</label><button id="routesAll" class="link">전체</button></div>
+      <div class="bus-status" id="busStatus">—</div>
+      <div class="routes" id="routes"></div>
+    </div>
+    <div class="btns"><button id="btnAvatar" class="btn">아바타 모드 (Tab)</button><button id="btnDrone" class="btn">드론 뷰 (G)</button></div>
+    <button id="btnRoadview" class="btn rv">카카오 로드뷰 (R)</button>
+    <div class="hint">드래그: 이동 · 우클릭 드래그: 회전 · 휠: 확대<br />더블클릭: 그 위치로 아바타 대시</div>
+  </div>
+  <div id="tip" class="panel"></div>
+  <aside id="detail" class="panel" style="display:none"></aside>
+  <section id="roadview" class="panel" style="display:none">
+    <header><b>카카오 로드뷰</b><span id="rvCoord" class="muted"></span><span class="sp"></span>
+      <button id="rvExpand" title="크게/작게">⤢</button><button id="rvClose" title="닫기">×</button></header>
+    <div class="rv-body"><div id="rvView"></div><div id="rvMsg" style="display:none"></div></div>
+    <footer>지도·도로를 클릭하면 그 위치, 건물을 클릭하면 건물을 바라보는 로드뷰 · 아바타/드론 이동 시 자동 동기화</footer>
+  </section>
+  <div id="droneHud" class="panel" style="display:none">
+    <div class="dh-grid">
+      <div><span>고도(AGL)</span><b id="dAlt">—</b></div>
+      <div><span>속도</span><b id="dSpeed">—</b></div>
+      <div><span>수직</span><b id="dVs">—</b></div>
+      <div><span>방위</span><b id="dHead">—</b></div>
+    </div>
+    <div class="dh-cam" id="dCam">—</div>
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>S</kbd> 전진·후진</span>
+      <span><kbd>A</kbd><kbd>D</kbd> 좌·우 이동</span>
+      <span><kbd>↑</kbd><kbd>↓</kbd> 상승·하강</span>
+      <span><kbd>←</kbd><kbd>→</kbd> 기수 회전</span>
+      <span><kbd>Shift</kbd> 고속</span>
+      <span><kbd>V</kbd> 추적 / FPV</span>
+      <span>드래그 짐벌·시점</span>
+      <span>휠 거리 / 줌</span>
+      <span><kbd>G</kbd> <kbd>Esc</kbd> 종료</span>
+    </div>
+  </div>
+  <div id="hud" class="panel" style="display:none">
+    <div class="hud-top"><b id="hudMode">정지</b><span id="hudSpeed">0 km/h</span><span id="hudAlt"></span></div>
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동</span>
+      <span><kbd>Shift</kbd> 질주·부스트</span>
+      <span><kbd>Space</kbd> 점프 / 상승</span>
+      <span><kbd>F</kbd> 비행</span>
+      <span><kbd>C</kbd> 하강</span>
+      <span>더블클릭 대시</span>
+      <span>드래그 시점 · 휠 거리</span>
+      <span><kbd>Tab</kbd> 탐색 모드</span>
+    </div>
+  </div>
+  <div id="status" class="panel">데이터 불러오는 중…</div>
+  <div id="follow" class="panel" style="display:none"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

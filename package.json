@@ -1,0 +1,23 @@
+{
+  "name": "three-city",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "fetch": "node scripts/fetch-data.mjs",
+    "fetch:osm-only": "node scripts/fetch-data.mjs --osm-buildings",
+    "fetch:bus": "node scripts/fetch-data.mjs --bus-only",
+    "fetch:places": "node scripts/fetch-data.mjs --places-only",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "proj4": "^2.12.1",
+    "shapefile": "^0.6.6",
+    "three": "0.170.0",
+    "three-mesh-bvh": "0.8.3"
+  },
+  "devDependencies": {
+    "vite": "6.0.7"
+  }
+}
