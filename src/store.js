@@ -11,7 +11,7 @@ import { persist, subscribeWithSelector, createJSONStorage } from 'zustand/middl
  * 흐름:  UI 입력 → store 액션 → subscribe → 장면/패널 반영
  */
 export const DEFAULT_SETTINGS = {
-  layers: { buildings: true, roads: true, boundary: true, names: true, street: true, cars: true, bus: true, routeLine: true },
+  layers: { buildings: true, roads: true, boundary: true, names: true, street: true, cars: true, bus: true, routeLine: true, rail: true },
   carCount: 260,
   ao: true,
   colorMode: 'real', // 'real' | 'use'
@@ -61,7 +61,12 @@ export const store = createStore(
       }),
       {
         name: 'three-city:settings',
-        version: 1,
+        version: 2,
+        // v2: 도시철도 3호선 레이어 추가 → 예전에 저장된 설정이 있어도 켜진 상태로 시작
+        migrate: (saved, from) => {
+          if (saved && from < 2) saved.layers = { ...(saved.layers || {}), rail: true };
+          return saved;
+        },
         storage: createJSONStorage(() => safeStorage),
         partialize: (s) => Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map((k) => [k, s[k]])),
         // 예전 버전/손상된 값이 들어와도 기본값 위에 덮어씀

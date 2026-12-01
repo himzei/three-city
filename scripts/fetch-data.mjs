@@ -789,6 +789,38 @@ async function queryPlaces(bbox) {
   return { areas, pois };
 }
 
+// ───────────────────────── 8. 철도 (도시철도 3호선 모노레일 등) ─────────────────────────
+/** OSM 철도 선로 + 역 (bbox 바깥 400m 까지: 화면 가장자리에서 끊기지 않게) */
+async function fetchRail(bbox) {
+  console.log('[8] 철도 (OSM 선로·역)');
+  const m = 0.0045; // ≈ 400 m
+  const [w, s, e, n] = [bbox[0] - m, bbox[1] - m, bbox[2] + m, bbox[3] + m];
+  const B = `(${s},${w},${n},${e})`;
+  const data = await overpass(`[out:json][timeout:120];(
+    way["railway"~"^(monorail|subway|light_rail|rail)$"]${B};
+    node["railway"~"^(station|halt)$"]${B};
+    node["public_transport"="station"]${B};
+  );out geom;`);
+  const lines = [], stations = new Map();
+  for (const el of data.elements) {
+    const t = el.tags ?? {};
+    if (el.type === 'way' && el.geometry) {
+      lines.push({
+        id: `way/${el.id}`, kind: t.railway, name: t.name ?? '', line: t.line ?? t.ref ?? '',
+        bridge: t.bridge === 'yes' || t.bridge === 'viaduct', layer: Number(t.layer) || 0,
+        level: t.level ?? '', tunnel: t.tunnel === 'yes', service: t.service ?? '',
+        coords: el.geometry.map((p) => [p.lon, p.lat]),
+      });
+    } else if (el.type === 'node' && t.name) {
+      const key = t.name.replace(/역$/, '');
+      if (!stations.has(key)) stations.set(key, { name: t.name.endsWith('역') ? t.name : `${t.name}역`, kind: t.station ?? t.railway, line: t.line ?? t.network ?? '', lon: el.lon, lat: el.lat });
+    }
+  }
+  console.log(`  선로 ${lines.length}개 (${[...new Set(lines.map((l) => l.kind))].join(', ') || '없음'}) · 역 ${stations.size}곳`);
+  writeJSON('rail.json', { lines, stations: [...stations.values()] });
+  return { lines: lines.length, stations: stations.size };
+}
+
 // ───────────────────────── 6. 버스 정류소 · 경유 노선 (TAGO) ─────────────────────────
 const TAGO = 'https://apis.data.go.kr/1613000';
 const DAEGU = 22;
@@ -873,6 +905,12 @@ if (args.has('--places-only')) {
   console.log('완료.');
   process.exit(0);
 }
+if (args.has('--rail-only')) {
+  const meta = JSON.parse(fs.readFileSync(path.join(OUT, 'meta.json'), 'utf8'));
+  await fetchRail(meta.bbox);
+  console.log('완료.');
+  process.exit(0);
+}
 if (args.has('--bus-only')) {
   // 버스 정보만 갱신 (기존 meta.json 의 bbox 사용)
   const meta = JSON.parse(fs.readFileSync(path.join(OUT, 'meta.json'), 'utf8'));
@@ -895,6 +933,7 @@ writeJSON('roads.json', { type: 'FeatureCollection', features: r.feats });
 const terrain = await fetchTerrain(bbox);
 const imagery = await fetchImagery(bbox, env);
 await fetchPlaces(bbox).catch((e) => console.warn('  ! 이름 보강 실패:', e.message));
+await fetchRail(bbox).catch((e) => console.warn('  ! 철도 수집 실패:', e.message));
 const bus = await fetchBus(bbox, env).catch((e) => {
   console.warn('  ! 버스 정보 실패:', e.message);
   return null;

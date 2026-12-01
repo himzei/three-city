@@ -6,6 +6,7 @@
     "fetch": "node scripts/fetch-data.mjs",
     "fetch:osm-only": "node scripts/fetch-data.mjs --osm-buildings",
     "fetch:bus": "node scripts/fetch-data.mjs --bus-only",
+    "fetch:rail": "node scripts/fetch-data.mjs --rail-only",
     "fetch:places": "node scripts/fetch-data.mjs --places-only",
     "dev": "vite",
     "build": "vite build",

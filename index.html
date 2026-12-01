@@ -45,6 +45,9 @@
     .bl-school::after { border-top-color: rgba(22, 92, 52, 0.82); }
     .bl-complex b, .bl-school b { font-size: 13px; font-weight: 700; }
     .bus-labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+    .rail-label { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 4px; border-radius: 12px;
+      background: rgba(32, 38, 43, 0.9); color: #fff; font: 600 12px/1.2 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 3px #0007; will-change: transform; }
+    .rail-label i { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #f2a900; color: #20262b; font-style: normal; font-weight: 900; font-size: 11px; }
     .bus-label { position: absolute; left: 0; top: 0; box-shadow: 0 1px 3px #0007; white-space: nowrap; will-change: transform; }
     #info, #hud, #tip, #follow, #droneHud, #detail, #roadview { z-index: 2; }
     .btn.rv { border-color: #ffcc0066; background: #3a3210; color: #ffe27a; }
@@ -139,6 +142,8 @@
       <label><input type="checkbox" id="tgNames" checked /> 건물 이름</label>
       <label><input type="checkbox" id="tgStreet" checked /> 가로등·가로수·신호등</label>
       <label class="indent" style="font-size:11px"><span id="tgStreetN"></span></label>
+      <label><input type="checkbox" id="tgRail" checked /> 도시철도 3호선 (모노레일)</label>
+      <label class="indent" style="font-size:11px"><span id="tgRailN"></span> <button id="btnTrain" class="link" title="가장 가까운 열차로 이동해 따라가기">열차 보기</button></label>
       <label><input type="checkbox" id="tgCars" checked /> 차량 (승용차·택시)</label>
       <label class="indent">대수 <span id="carCountV" class="muted-n">260</span><input type="range" id="carCount" min="0" max="1000" step="20" value="260" /></label>
       <label><input type="checkbox" id="tgAO" checked /> 앰비언트 오클루전</label>
