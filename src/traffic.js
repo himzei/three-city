@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { project } from './geo.js';
 
 /**
@@ -97,13 +98,69 @@ class DirectedGraph {
   }
 }
 
+/** 옆모습 윤곽(길이 x, 높이 y)을 폭 w 로 압출 → 길이 방향 +z(앞), 가운데 정렬 */
+function extrudeSide(points, w, bevel = 0.05) {
+  const sh = new THREE.Shape();
+  points.forEach(([x, y, cx, cy], i) => {
+    if (i === 0) sh.moveTo(x, y);
+    else if (cx !== undefined) sh.quadraticCurveTo(cx, cy, x, y);
+    else sh.lineTo(x, y);
+  });
+  sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: w - 2 * bevel, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 5 });
+  g.translate(0, 0, -(w - 2 * bevel) / 2).rotateY(-Math.PI / 2);
+  // rotateY(-90°): x(길이) → z, z(폭) → -x
+  return g.toNonIndexed();
+}
+const colored = (geo, hex) => {
+  const c = new THREE.Color(hex);
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const n = g.attributes.position.count;
+  const a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color'].includes(k)) g.deleteAttribute(k);
+  return g;
+};
+const plain = (g) => {
+  const n = g.index ? g.toNonIndexed() : g;
+  for (const k of Object.keys(n.attributes)) if (!['position', 'normal'].includes(k)) n.deleteAttribute(k);
+  return n;
+};
+
+/**
+ * 승용차 (길이 4.5 m · 폭 1.8 m · 높이 1.45 m), 정면 = +z
+ *  차체(색) · 유리 · 바퀴 · 휠캡 · 장식(그릴·번호판·미러, 정점색) · 전조등 · 미등 · 택시등
+ */
 function carGeometries() {
-  const body = new THREE.BoxGeometry(1.8, 0.7, 4.4).translate(0, 0.55, 0);
-  const cabin = new THREE.BoxGeometry(1.6, 0.58, 2.3).translate(0, 1.19, -0.25);
-  const sign = new THREE.BoxGeometry(0.7, 0.28, 0.25).translate(0, 1.62, -0.2); // 택시 지붕등
-  const head = new THREE.BoxGeometry(1.5, 0.16, 0.06).translate(0, 0.7, 2.21); // 정면 = +z
-  const tail = new THREE.BoxGeometry(1.5, 0.14, 0.06).translate(0, 0.75, -2.21);
-  return { body, cabin, sign, head, tail };
+  // 차체 아랫부분: 범퍼 → 트렁크 → (벨트라인) → 보닛 → 앞범퍼
+  const lower = extrudeSide([
+    [-2.22, 0.32], [-2.27, 0.62, -2.3, 0.45], [-2.12, 0.92, -2.25, 0.88], [-1.15, 0.97],
+    [1.1, 0.98], [2.1, 0.8, 1.7, 0.92], [2.27, 0.55, 2.27, 0.72], [2.2, 0.32, 2.28, 0.36],
+  ], 1.8, 0.07);
+  // 지붕판 (차체색): 유리 위 얇은 판
+  const roof = extrudeSide([[-0.9, 1.38], [0.5, 1.4], [0.48, 1.46], [-0.85, 1.45]], 1.5, 0.03);
+  // 바퀴 사이 아래 검은 하부 (차체 아래 그림자처럼)
+  const body = mergeGeometries([plain(lower), plain(roof)]);
+  // 유리 (앞유리 · 옆창 · 뒷유리 한 덩어리)
+  const glass = plain(extrudeSide([[-1.2, 0.96], [-0.88, 1.39, -1.0, 1.3], [0.5, 1.41], [1.18, 0.98, 0.95, 1.2]], 1.62, 0.04));
+  // 바퀴 · 휠캡
+  const wheelPos = [[-0.82, 1.42], [0.82, 1.42], [-0.82, -1.38], [0.82, -1.38]];
+  const wheels = mergeGeometries(wheelPos.map(([x, z]) => plain(new THREE.CylinderGeometry(0.33, 0.33, 0.24, 16).rotateZ(Math.PI / 2).translate(x, 0.33, z))));
+  const hubs = mergeGeometries(wheelPos.map(([x, z]) => plain(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 12).rotateZ(Math.PI / 2).translate(x + Math.sign(x) * 0.125, 0.33, z))));
+  // 장식: 그릴(검정) · 번호판(흰색) · 사이드미러(검정) · 아래 범퍼 띠(진회색)
+  const trim = mergeGeometries([
+    colored(new THREE.BoxGeometry(1.0, 0.18, 0.06).translate(0, 0.62, 2.25), '#111214'),
+    colored(new THREE.BoxGeometry(0.52, 0.12, 0.03).translate(0, 0.42, 2.27), '#e9ebe6'),
+    colored(new THREE.BoxGeometry(0.52, 0.12, 0.03).translate(0, 0.7, -2.27), '#e9ebe6'),
+    colored(new THREE.BoxGeometry(0.2, 0.12, 0.1).translate(0.98, 1.0, 0.95), '#15171a'),
+    colored(new THREE.BoxGeometry(0.2, 0.12, 0.1).translate(-0.98, 1.0, 0.95), '#15171a'),
+    colored(new THREE.BoxGeometry(1.82, 0.12, 4.3).translate(0, 0.3, 0), '#2a2c2f'),
+  ]);
+  const head = mergeGeometries([0.6, -0.6].map((x) => plain(new THREE.BoxGeometry(0.42, 0.13, 0.06).translate(x, 0.74, 2.2))));
+  const tail = mergeGeometries([0.62, -0.62].map((x) => plain(new THREE.BoxGeometry(0.4, 0.12, 0.05).translate(x, 0.82, -2.24))));
+  const sign = new THREE.BoxGeometry(0.62, 0.24, 0.22).translate(0, 1.58, -0.2); // 택시 지붕등
+  return { body, glass, wheels, hubs, trim, head, tail, sign };
 }
 
 export class Traffic {
@@ -124,14 +181,18 @@ export class Traffic {
       this.group.add(m);
       return m;
     };
-    this.body = inst(G.body, new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.45 }), true);
-    this.cabin = inst(G.cabin, new THREE.MeshStandardMaterial({ color: '#1a2129', roughness: 0.12, metalness: 0.7 }), true);
+    this.body = inst(G.body, new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.55 }), true);
+    this.cabin = inst(G.glass, new THREE.MeshStandardMaterial({ color: '#141b22', roughness: 0.08, metalness: 0.85 }), true);
+    this.wheels = inst(G.wheels, new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.9 }), true);
+    this.hubs = inst(G.hubs, new THREE.MeshStandardMaterial({ color: '#b8bcc0', roughness: 0.3, metalness: 0.9 }), false);
+    this.trim = inst(G.trim, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2 }), false);
     this.sign = inst(G.sign, new THREE.MeshStandardMaterial({ color: '#fff6d8', emissive: '#ffd25a', emissiveIntensity: 0.3 }), false);
     this.headMat = new THREE.MeshStandardMaterial({ color: '#f3f6ff', emissive: '#fff4d6', emissiveIntensity: 0 });
     this.tailMat = new THREE.MeshStandardMaterial({ color: '#7a0d0d', emissive: '#ff2020', emissiveIntensity: 0 });
     this.head = inst(G.head, this.headMat, false);
     this.tail = inst(G.tail, this.tailMat, false);
 
+    this.perCar = [this.body, this.cabin, this.wheels, this.hubs, this.trim, this.head, this.tail];
     this.cars = [];
     this.onEdge = new Map(); // edgeId → Set<car>
     this.taxiRatio = 0.22;
@@ -172,7 +233,9 @@ export class Traffic {
     while (this.cars.length < n) {
       const i = this.cars.length;
       const taxi = Math.random() < this.taxiRatio;
-      const car = { i, taxi, edge: null, s: 0, v: 0, yaw: 0, drive: 0.85 + Math.random() * 0.3 };
+      // 차종: 대부분 세단, 일부는 키·길이를 키워 SUV 처럼 (택시는 세단)
+      const suv = !taxi && Math.random() < 0.3;
+      const car = { i, taxi, edge: null, s: 0, v: 0, yaw: 0, drive: 0.85 + Math.random() * 0.3, scale: suv ? new THREE.Vector3(1.05, 1.18, 1.04) : new THREE.Vector3(1, 1, 0.96 + Math.random() * 0.08) };
       this.body.setColorAt(i, color.set(taxi ? TAXI_COLORS[i % TAXI_COLORS.length] : CAR_COLORS[(i * 7) % CAR_COLORS.length]));
       this.cars.push(car);
       this.spawn(car);
@@ -180,8 +243,41 @@ export class Traffic {
     while (this.cars.length > n) this.leave(this.cars.pop());
     this.body.instanceColor.needsUpdate = true;
     this.taxis = this.cars.filter((c) => c.taxi);
-    for (const m of [this.body, this.cabin, this.head, this.tail]) m.count = this.cars.length;
+    for (const m of this.perCar) m.count = this.cars.length;
     this.sign.count = this.taxis.length;
+  }
+
+  /**
+   * 차량 충돌: 반경 r 구(x, y, z)가 차 상자(폭 1.84 · 길이 4.6 · 높이 1.5)와 겹치면 { car, nx, nz, depth }
+   */
+  hitTest(x, y, z, r) {
+    if (!this.group.visible) return null;
+    let best = null;
+    for (const car of this.cars) {
+      if (car.wx === undefined) continue;
+      const dx = x - car.wx, dz = z - car.wz;
+      if (dx * dx + dz * dz > 25 || y < car.wy - 0.3 - r || y > car.wy + 1.5 + r) continue;
+      const c = Math.cos(car.yaw), s = Math.sin(car.yaw);
+      const sx = car.scale?.x ?? 1, sz = car.scale?.z ?? 1;
+      const lx = dx * c - dz * s, lz = dx * s + dz * c; // 차 기준 (x 옆, z 앞)
+      const hx = 0.92 * sx + r, hz = 2.3 * sz + r;
+      if (Math.abs(lx) >= hx || Math.abs(lz) >= hz) continue;
+      const px = hx - Math.abs(lx), pz = hz - Math.abs(lz);
+      let nx, nz, depth;
+      if (px < pz) { const sg = Math.sign(lx) || 1; nx = c * sg; nz = -s * sg; depth = px; }
+      else { const sg = Math.sign(lz) || 1; nx = s * sg; nz = c * sg; depth = pz; }
+      if (!best || depth > best.depth) best = { car, nx, nz, depth };
+    }
+    return best;
+  }
+
+  /** 충돌 충격: 차를 밀고 잠시 세움 */
+  bump(car, nx, nz, impact) {
+    const push = Math.min(1.5, impact * 0.08);
+    car.ox = (car.ox ?? 0) - nx * push;
+    car.oz = (car.oz ?? 0) - nz * push;
+    car.v *= 0.3;
+    car.stun = Math.max(car.stun ?? 0, 1.5 + impact * 0.15);
   }
 
   /** 같은 차로(현재·다음 간선)에서 앞차까지 거리 */
@@ -215,6 +311,7 @@ export class Traffic {
         const cos = ed.dx * nx.dx + ed.dn * nx.dn;
         if (cos < 0.5) target = Math.min(target, 4 + (cos + 1) * 4);
       }
+      if (car.stun > 0) { car.stun -= dt; target = 0; } // 부딪힌 차는 잠시 정지
       car.v += THREE.MathUtils.clamp(target - car.v, -8 * dt, 3 * dt);
       car.s += car.v * dt;
 
@@ -251,16 +348,20 @@ export class Traffic {
       car.yaw += d * (1 - Math.exp(-8 * dt));
 
       pos.set(e, h + LIFT, -n);
+      // 밀려난 거리 (충돌) — 서서히 차로로 복귀
+      if (car.ox || car.oz) {
+        pos.x += car.ox; pos.z += car.oz;
+        const k = Math.exp(-0.8 * dt); car.ox *= k; car.oz *= k;
+        if (Math.abs(car.ox) + Math.abs(car.oz) < 0.01) car.ox = car.oz = 0;
+      }
+      car.wx = pos.x; car.wy = pos.y; car.wz = pos.z;
       eul.set(-pitch, car.yaw, 0);
       q.setFromEuler(eul);
-      m4.compose(pos, q, ed.tunnel ? zero : one); // 터널 안은 숨김
-      this.body.setMatrixAt(car.i, m4);
-      this.cabin.setMatrixAt(car.i, m4);
-      this.head.setMatrixAt(car.i, m4);
-      this.tail.setMatrixAt(car.i, m4);
+      m4.compose(pos, q, ed.tunnel ? zero : car.scale ?? one); // 터널 안은 숨김
+      for (const m of this.perCar) m.setMatrixAt(car.i, m4);
       if (car.taxi) this.sign.setMatrixAt(ti++, m4);
     }
-    for (const m of [this.body, this.cabin, this.head, this.tail, this.sign]) m.instanceMatrix.needsUpdate = true;
+    for (const m of [...this.perCar, this.sign]) m.instanceMatrix.needsUpdate = true;
     this.headMat.emissiveIntensity = night * 3;
     this.tailMat.emissiveIntensity = 0.3 + night * 2.5;
     this.sign.material.emissiveIntensity = 0.3 + night * 2;

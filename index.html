@@ -25,6 +25,13 @@
     .chip { display: inline-block; padding: 1px 7px; border-radius: 5px; color: #fff; font-weight: 700; font-size: 12px; }
     .link { background: none; border: 0; color: #7cc7ff; cursor: pointer; font: inherit; font-size: 12px; }
     #follow { top: 16px; left: 50%; transform: translateX(-50%); color: #bff3ff; }
+    .prop-label { position: fixed; left: 0; top: 0; z-index: 1; padding: 5px 11px; border-radius: 14px; border: 1px solid #ffffff55; cursor: pointer;
+      background: rgba(20, 24, 30, 0.88); color: #fff; font: 700 12.5px/1.2 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 2px 8px #0008; will-change: transform; }
+    .prop-label:hover { background: rgba(10, 140, 70, 0.95); }
+    .prop-label.door { background: rgba(10, 168, 79, 0.92); border-color: #b8f5cf; font-size: 13px; }
+    .prop-label small { display: block; font-weight: 500; font-size: 10.5px; opacity: 0.85; }
+    .btn.bike { width: 100%; margin-top: 6px; border-color: #c8102e88; background: #3a1016; color: #ffd0d6; }
+    .btn.bike:hover, .btn.bike.on { background: #5a1820; }
     .start-label { position: fixed; left: 0; top: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; padding: 4px 11px 5px;
       border: 1px solid #ff8a80; border-radius: 8px; background: rgba(183, 28, 28, 0.92); color: #fff; font: inherit; cursor: pointer;
       white-space: nowrap; line-height: 1.25; box-shadow: 0 2px 8px #0008; will-change: transform; margin-top: -6px; }
@@ -129,37 +136,13 @@
   <div id="app"></div>
   <div id="info" class="panel">
     <h1>대구 수성구 황금동</h1>
-    <div class="sub" id="bbox">—</div>
-    <div class="row">건물 <b id="nBld">—</b></div>
-    <div class="row">도로 <b id="nRoad">—</b></div>
-    <div class="row">지형 <b id="nTer">—</b></div>
-    <div class="row">높이 추정 건물 <b id="nEst">—</b></div>
     <div class="legend" id="legend"></div>
     <div class="controls">
-      <label><input type="checkbox" id="tgBld" checked /> 건물</label>
-      <label><input type="checkbox" id="tgRoad" checked /> 도로</label>
-      <label><input type="checkbox" id="tgBnd" checked /> 황금동 경계</label>
-      <label><input type="checkbox" id="tgNames" checked /> 건물 이름</label>
-      <label><input type="checkbox" id="tgStreet" checked /> 가로등·가로수·신호등</label>
-      <label class="indent" style="font-size:11px"><span id="tgStreetN"></span></label>
-      <label><input type="checkbox" id="tgRail" checked /> 도시철도 3호선 (모노레일)</label>
-      <label class="indent" style="font-size:11px"><span id="tgRailN"></span> <button id="btnTrain" class="link" title="가장 가까운 열차로 이동해 따라가기">열차 보기</button></label>
-      <label><input type="checkbox" id="tgCars" checked /> 차량 (승용차·택시)</label>
-      <label class="indent">대수 <span id="carCountV" class="muted-n">260</span><input type="range" id="carCount" min="0" max="1000" step="20" value="260" /></label>
-      <label><input type="checkbox" id="tgAO" checked /> 앰비언트 오클루전</label>
-      <label>화질 <select id="quality"><option value="high">고화질</option><option value="balanced">균형</option><option value="performance">성능</option></select> <span id="qualityInfo" class="muted-n"></span></label>
-      <label>색상 <select id="mode"><option value="real">사실적</option><option value="use">용도별</option></select></label>
-      <label>시간 <span id="timev">—</span><input type="range" id="time" min="5" max="21" step="0.25" value="15.5" /></label>
-      <button id="btnReset" class="link" title="저장된 화면 설정을 기본값으로">설정 초기화</button>
+      <label>시간 <span id="timev">—</span><input type="range" id="time" min="0" max="24" step="0.25" value="15.5" /></label>
     </div>
-    <div class="bus">
-      <div class="bus-head"><label><input type="checkbox" id="tgBus" checked /> 실시간 버스</label><label class="sub-tg"><input type="checkbox" id="tgRouteLine" checked /> 노선 경로</label><button id="routesAll" class="link">전체</button></div>
-      <div class="bus-status" id="busStatus">—</div>
-      <div class="routes" id="routes"></div>
-    </div>
-    <div class="btns"><button id="btnAvatar" class="btn">아바타 모드 (Tab)</button><button id="btnDrone" class="btn">드론 뷰 (G)</button></div>
+    <div class="btns"><button id="btnAvatar" class="btn">아바타 모드 (Tab)</button><button id="btnDrone" class="btn">드론 조종 (G)</button></div>
+    <button id="btnBike" class="btn bike">오토바이 타기 (B)</button>
     <button id="btnRoadview" class="btn rv">카카오 로드뷰 (R)</button>
-    <div class="hint">드래그: 이동 · 우클릭 드래그: 회전 · 휠: 확대<br />더블클릭: 그 위치로 아바타 대시</div>
   </div>
   <div id="tip" class="panel"></div>
   <aside id="detail" class="panel" style="display:none"></aside>

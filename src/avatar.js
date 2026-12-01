@@ -117,5 +117,5 @@ export function createAvatar({ jacket = '#ff7a2f', pants = '#26324a', skin = '#f
     ring.visible = grounded && !flying;
   }
 
-  return { root, update };
+  return { root, update, ring, beacon };
 }

@@ -135,6 +135,278 @@ function drawDoor(ctx, x, y, w, h, shop) {
   ctx.fillRect(x + lw + 0.03, y + h * 0.45, 0.04, h * 0.14);
 }
 
+const BOOTH_GREEN = '#0aa84f';
+
+/** 증명사진 24 매장 유리면 (x, y = 왼쪽 위, y 아래쪽 좌표, 단위 m) */
+function drawPhotoBooth(ctx, x, y, w, h) {
+  const fr = 0.06; // 스테인리스 틀
+  ctx.fillStyle = '#b9bdc0'; ctx.fillRect(x, y, w, h);
+  const ix = x + fr, iy = y + fr, iw = w - 2 * fr, ih = h - 2 * fr;
+  // 밝은 실내: 흰 벽 · 타일 바닥 · 천장 조명
+  let g = ctx.createLinearGradient(0, iy, 0, iy + ih);
+  g.addColorStop(0, '#f4efe4'); g.addColorStop(0.62, '#e9e2d5'); g.addColorStop(0.63, '#d8d2c6'); g.addColorStop(1, '#c9c3b7');
+  ctx.fillStyle = g; ctx.fillRect(ix, iy, iw, ih);
+  ctx.strokeStyle = 'rgba(120,112,100,0.25)'; ctx.lineWidth = 0.01;
+  for (let k = 1; k < 6; k++) { ctx.beginPath(); ctx.moveTo(ix + (iw * k) / 6, iy + ih * 0.63); ctx.lineTo(ix + (iw * (k - 0.5)) / 6, iy + ih); ctx.stroke(); }
+  ctx.fillStyle = '#fffbe8';
+  for (let k = 0; k < 5; k++) { ctx.beginPath(); ctx.ellipse(ix + iw * (0.15 + k * 0.18), iy + ih * 0.27, 0.07, 0.025, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#4b4b4d'; ctx.fillRect(ix + iw * 0.2, iy + ih * 0.38, iw * 0.12, ih * 0.27); // 촬영 부스 커튼
+  ctx.fillStyle = '#f7f7f5'; ctx.fillRect(ix + iw * 0.62, iy + ih * 0.42, iw * 0.08, ih * 0.24); // 키오스크
+  ctx.fillStyle = '#2d3a44'; ctx.fillRect(ix + iw * 0.63, iy + ih * 0.44, iw * 0.06, ih * 0.06);
+
+  // 문 · 고정창 구획 (왼쪽 문 38% · 가운데 22% · 오른쪽 40%), 위쪽 가로대
+  const c1 = ix + iw * 0.38, c2 = ix + iw * 0.6, tr = iy + ih * 0.2;
+  const L = { x: ix, w: c1 - ix }, M = { x: c1, w: c2 - c1 }, R = { x: c2, w: ix + iw - c2 };
+  // 시트지: 초록·검정 아치
+  const archDown = (ax, aw, top, hh, col) => { // 위에서 내려오는 아치 (아래가 둥근)
+    ctx.fillStyle = col; ctx.beginPath();
+    ctx.moveTo(ax, top); ctx.lineTo(ax + aw, top); ctx.lineTo(ax + aw, top + hh - aw / 2);
+    ctx.arc(ax + aw / 2, top + hh - aw / 2, aw / 2, 0, Math.PI); ctx.closePath(); ctx.fill();
+  };
+  const archUp = (ax, aw, bottom, hh, col) => { // 아래에서 올라오는 아치 (위가 둥근)
+    ctx.fillStyle = col; ctx.beginPath();
+    ctx.moveTo(ax, bottom); ctx.lineTo(ax, bottom - hh + aw / 2);
+    ctx.arc(ax + aw / 2, bottom - hh + aw / 2, aw / 2, Math.PI, 0); ctx.lineTo(ax + aw, bottom); ctx.closePath(); ctx.fill();
+  };
+  const bot = iy + ih;
+  archDown(L.x + L.w * 0.1, L.w * 0.34, tr, ih * 0.27, BOOTH_GREEN);
+  archDown(L.x + L.w * 0.44, L.w * 0.34, tr, ih * 0.27, '#111');
+  archUp(L.x + L.w * 0.66, L.w * 0.34, tr + ih * 0.27, ih * 0.18, BOOTH_GREEN);
+  archUp(M.x, M.w * 0.35, bot, ih * 0.42, '#111');
+  archUp(M.x + M.w * 0.3, M.w * 0.7, bot, ih * 0.42, BOOTH_GREEN);
+  archUp(R.x + R.w * 0.1, R.w * 0.3, bot, ih * 0.48, BOOTH_GREEN);
+  archUp(R.x + R.w * 0.4, R.w * 0.3, bot, ih * 0.48, '#111');
+  archUp(R.x + R.w * 0.7, R.w * 0.3, bot, ih * 0.48, BOOTH_GREEN);
+  // 링 · 점 세 개
+  ctx.strokeStyle = BOOTH_GREEN; ctx.lineWidth = 0.05;
+  ctx.beginPath(); ctx.arc(L.x + L.w * 0.12, iy + ih * 0.8, 0.09, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = BOOTH_GREEN;
+  for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc(R.x + R.w * (0.66 + k * 0.1), iy + ih * 0.36, 0.05, 0, Math.PI * 2); ctx.fill(); }
+  // 흰 글씨
+  ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.font = `700 ${ih * 0.075}px ${FONT}`;
+  ['증명', '여권', '사진'].forEach((t, k) => ctx.fillText(t, R.x + R.w * 0.12, iy + ih * (0.27 + k * 0.085)));
+  ['가격', '만원'].forEach((t, k) => ctx.fillText(t, R.x + R.w * 0.12, iy + ih * (0.56 + k * 0.085)));
+  ctx.font = `700 ${ih * 0.032}px ${FONT}`;
+  ctx.fillText('증명사진24', L.x + L.w * 0.15, iy + ih * 0.6);
+  // 유리 반사 · 문틀 · 손잡이 · 가로대
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  for (const p of [L, M, R]) { ctx.beginPath(); ctx.moveTo(p.x + p.w * 0.2, iy); ctx.lineTo(p.x + p.w * 0.38, iy); ctx.lineTo(p.x + p.w * 0.08, bot); ctx.lineTo(p.x - p.w * 0.1, bot); ctx.fill(); }
+  ctx.fillStyle = '#9ea3a6';
+  for (const cx of [c1, c2]) ctx.fillRect(cx - 0.03, iy, 0.06, ih);
+  ctx.fillStyle = '#2a2b2d'; ctx.fillRect(ix, tr - 0.05, iw, 0.08);
+  ctx.fillStyle = '#1a1a1a'; ctx.fillRect(c1 - 0.12, iy + ih * 0.52, 0.035, ih * 0.22); // 문 손잡이
+  ctx.fillStyle = '#7d8286'; ctx.fillRect(ix, bot - 0.05, iw, 0.05);
+}
+
+/** 바닥 타일 텍스처 (60 cm 타일) */
+function tileTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#d9d5cc'; x.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+    const v = 214 + ((i * 3 + j * 5) % 4) * 4;
+    x.fillStyle = `rgb(${v},${v - 3},${v - 9})`;
+    x.fillRect(i * 128 + 2, j * 128 + 2, 124, 124);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** 유리에 붙은 시트지만 (나머지는 투명) */
+function decalTexture(wM, hM) {
+  const S = 140;
+  const c = document.createElement('canvas');
+  c.width = Math.round(wM * S); c.height = Math.round(hM * S);
+  const ctx = c.getContext('2d');
+  ctx.scale(S, S);
+  // drawPhotoBooth 와 같은 배치이되 실내·유리색 없이
+  const fr = 0.06, ix = fr, iy = fr, iw = wM - 2 * fr, ih = hM - 2 * fr;
+  ctx.fillStyle = '#b9bdc0';
+  ctx.fillRect(0, 0, wM, fr); ctx.fillRect(0, hM - fr, wM, fr); ctx.fillRect(0, 0, fr, hM); ctx.fillRect(wM - fr, 0, fr, hM);
+  const c1 = ix + iw * 0.38, c2 = ix + iw * 0.6, tr = iy + ih * 0.2, bot = iy + ih;
+  const L = { x: ix, w: c1 - ix }, M = { x: c1, w: c2 - c1 }, R = { x: c2, w: ix + iw - c2 };
+  const archDown = (ax, aw, top, hh, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(ax, top); ctx.lineTo(ax + aw, top); ctx.lineTo(ax + aw, top + hh - aw / 2); ctx.arc(ax + aw / 2, top + hh - aw / 2, aw / 2, 0, Math.PI); ctx.closePath(); ctx.fill(); };
+  const archUp = (ax, aw, b, hh, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(ax, b); ctx.lineTo(ax, b - hh + aw / 2); ctx.arc(ax + aw / 2, b - hh + aw / 2, aw / 2, Math.PI, 0); ctx.lineTo(ax + aw, b); ctx.closePath(); ctx.fill(); };
+  archDown(L.x + L.w * 0.1, L.w * 0.34, tr, ih * 0.27, BOOTH_GREEN);
+  archDown(L.x + L.w * 0.44, L.w * 0.34, tr, ih * 0.27, '#111');
+  archUp(L.x + L.w * 0.66, L.w * 0.34, tr + ih * 0.27, ih * 0.18, BOOTH_GREEN);
+  archUp(M.x, M.w * 0.35, bot, ih * 0.42, '#111');
+  archUp(M.x + M.w * 0.3, M.w * 0.7, bot, ih * 0.42, BOOTH_GREEN);
+  archUp(R.x + R.w * 0.1, R.w * 0.3, bot, ih * 0.48, BOOTH_GREEN);
+  archUp(R.x + R.w * 0.4, R.w * 0.3, bot, ih * 0.48, '#111');
+  archUp(R.x + R.w * 0.7, R.w * 0.3, bot, ih * 0.48, BOOTH_GREEN);
+  ctx.strokeStyle = BOOTH_GREEN; ctx.lineWidth = 0.05;
+  ctx.beginPath(); ctx.arc(L.x + L.w * 0.12, iy + ih * 0.8, 0.09, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = BOOTH_GREEN;
+  for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc(R.x + R.w * (0.66 + k * 0.1), iy + ih * 0.36, 0.05, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.font = `700 ${ih * 0.075}px ${FONT}`;
+  ['증명', '여권', '사진'].forEach((t, k) => ctx.fillText(t, R.x + R.w * 0.12, iy + ih * (0.27 + k * 0.085)));
+  ['가격', '만원'].forEach((t, k) => ctx.fillText(t, R.x + R.w * 0.12, iy + ih * (0.56 + k * 0.085)));
+  ctx.font = `700 ${ih * 0.032}px ${FONT}`;
+  ctx.fillText('증명사진24', L.x + L.w * 0.15, iy + ih * 0.6);
+  ctx.fillStyle = '#9ea3a6';
+  for (const cx of [c1, c2]) ctx.fillRect(cx - 0.03, iy, 0.06, ih);
+  ctx.fillStyle = '#2a2b2d'; ctx.fillRect(ix, tr - 0.05, iw, 0.08);
+  ctx.fillStyle = '#7d8286'; ctx.fillRect(ix, bot - 0.05, iw, 0.05);
+  // 왼쪽 문짝을 따로 잘라 냄 (열리는 문) — 손잡이 포함
+  const door = { x: ix, y: tr + 0.03, w: c1 - 0.03 - ix, h: bot - (tr + 0.03) };
+  ctx.fillStyle = '#9ea3a6'; // 문틀
+  ctx.fillRect(door.x, door.y, 0.04, door.h); ctx.fillRect(door.x + door.w - 0.04, door.y, 0.04, door.h);
+  ctx.fillRect(door.x, door.y + door.h - 0.05, door.w, 0.05);
+  ctx.fillStyle = '#1a1a1a'; ctx.fillRect(door.x + door.w - 0.16, door.y + door.h * 0.38, 0.035, door.h * 0.26); // 손잡이
+  const dc = document.createElement('canvas');
+  dc.width = Math.round(door.w * S); dc.height = Math.round(door.h * S);
+  dc.getContext('2d').drawImage(c, door.x * S, door.y * S, door.w * S, door.h * S, 0, 0, dc.width, dc.height);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(door.x * S, door.y * S, door.w * S, door.h * S);
+  const mk = (cv) => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+  return { tex: mk(c), doorTex: mk(dc), door };
+}
+
+/**
+ * 증명사진 24 실내 (폭 = 유리면 폭, 깊이 6 m, 천장 2.9 m)
+ *  로컬 좌표: x = 벽을 따라(A 에서), y = 위, z = 바깥쪽(+) / 안쪽(-)
+ *  사진 참고: 흰 벽 · 밝은 타일 바닥 · 천장 매입등 · 커튼 달린 촬영 부스 · 키오스크
+ */
+function buildBoothInterior({ A, dir, N, ground, u0, u1, y0, y1 }) {
+  const D = 6, CH = 2.9, RAD = 0.35;
+  const w = u1 - u0;
+  const group = new THREE.Group();
+  group.name = 'booth-interior';
+  group.visible = false;
+  const basis = new THREE.Matrix4().makeBasis(dir, new THREE.Vector3(0, 1, 0), N);
+  group.quaternion.setFromRotationMatrix(basis);
+  group.position.set(A.x, ground, A.z);
+  const lit = (color, emissive = 0.45) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, emissive: color, emissiveIntensity: emissive }); // 실내 조명 대신 자체 밝기
+  const add = (geo, mat, x, y, z, ry = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    group.add(m);
+    return m;
+  };
+  const cx = u0 + w / 2;
+  // 바닥 · 천장 · 벽 (안쪽을 향하게)
+  const tile = tileTexture();
+  tile.repeat.set(w / 1.2, D / 1.2);
+  add(new THREE.PlaneGeometry(w, D).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: tile, roughness: 0.35, emissive: '#ffffff', emissiveMap: tile, emissiveIntensity: 0.2 }), cx, 0.01, -D / 2);
+  add(new THREE.PlaneGeometry(w, D).rotateX(Math.PI / 2), lit('#f6f4ef', 0.4), cx, CH, -D / 2);
+  const wallM = lit('#ebe7df', 0.28);
+  add(new THREE.PlaneGeometry(w, CH), wallM, cx, CH / 2, -D); // 뒷벽 (앞을 봄)
+  add(new THREE.PlaneGeometry(D, CH), wallM, u0, CH / 2, -D / 2, Math.PI / 2); // 왼벽
+  add(new THREE.PlaneGeometry(D, CH), wallM, u1, CH / 2, -D / 2, -Math.PI / 2); // 오른벽
+  add(new THREE.PlaneGeometry(w, CH - y1), wallM, cx, (CH + y1) / 2, -0.02, Math.PI); // 앞벽 윗부분 (안에서 봄)
+  // 천장 매입등
+  const lamp = new THREE.MeshBasicMaterial({ color: '#fffaf0' });
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++)
+    add(new THREE.CircleGeometry(0.09, 20).rotateX(Math.PI / 2), lamp, u0 + w * (0.2 + i * 0.3), CH - 0.01, -D * (0.3 + j * 0.4));
+  // 키오스크 사진기계 (뒷벽 앞): 흰 몸체 · 위쪽 카메라 렌즈 · 터치 화면 · 사진 출력구
+  const scr = new THREE.MeshBasicMaterial({ color: '#4f86c6' });
+  const blackM = new THREE.MeshBasicMaterial({ color: '#202428' });
+  const kiosks = [[cx, -D + 0.45]]; // 키오스크 사진기계 1대 (뒷벽 가운데)
+  for (const [kx, kz] of kiosks) {
+    add(new THREE.BoxGeometry(0.7, 1.75, 0.5), lit('#f5f5f3', 0.5), kx, 0.875, kz);
+    add(new THREE.BoxGeometry(0.72, 0.08, 0.52), lit('#0aa84f', 0.4), kx, 1.79, kz); // 초록 머리띠
+    add(new THREE.CircleGeometry(0.06, 20), blackM, kx, 1.58, kz + 0.251); // 카메라 렌즈
+    add(new THREE.RingGeometry(0.06, 0.085, 20), new THREE.MeshBasicMaterial({ color: '#9aa0a4' }), kx, 1.58, kz + 0.252);
+    const s1 = add(new THREE.PlaneGeometry(0.46, 0.34), scr, kx, 1.22, kz + 0.27);
+    s1.rotation.x = -0.25;
+    add(new THREE.BoxGeometry(0.3, 0.05, 0.02), blackM, kx, 0.82, kz + 0.255); // 사진 출력구
+    add(new THREE.BoxGeometry(0.18, 0.12, 0.02), blackM, kx + 0.18, 0.98, kz + 0.255); // 카드 단말
+  }
+  // 거울 (오른벽) + 조명 테두리 + 선반
+  add(new THREE.PlaneGeometry(1.1, 1.5), new THREE.MeshStandardMaterial({ color: '#cfd8de', metalness: 0.9, roughness: 0.05, emissive: '#9fb0ba', emissiveIntensity: 0.35 }), u1 - 0.01, 1.45, -2.6, -Math.PI / 2);
+  add(new THREE.PlaneGeometry(1.24, 1.64), new THREE.MeshBasicMaterial({ color: '#fffaf0' }), u1 - 0.005, 1.45, -2.6, -Math.PI / 2);
+  add(new THREE.BoxGeometry(1.0, 0.04, 0.28), lit('#ffffff', 0.4), u1 - 0.15, 0.62, -2.6, -Math.PI / 2);
+
+  // 유리면: 시트지만 불투명 (alphaTest), 문(왼쪽)은 열려 있음
+  const ww = u1 - u0, hh = y1 - y0;
+  const dec = decalTexture(ww, hh);
+  const decal = new THREE.Mesh(new THREE.PlaneGeometry(ww, hh), new THREE.MeshStandardMaterial({ map: dec.tex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.4, emissive: '#ffffff', emissiveMap: dec.tex, emissiveIntensity: 0.15 }));
+  decal.position.set(u0 + ww / 2, y0 + hh / 2, 0.05);
+  group.add(decal);
+  // 열리는 문: 왼쪽 경첩, 안쪽으로 열림
+  const dd = dec.door;
+  const doorA = u0 + dd.x, doorB = u0 + dd.x + dd.w;
+  const hinge = new THREE.Group();
+  hinge.position.set(doorA, y0 + hh - (dd.y + dd.h / 2), 0.05);
+  const doorMesh = new THREE.Mesh(new THREE.PlaneGeometry(dd.w, dd.h).translate(dd.w / 2, 0, 0),
+    new THREE.MeshStandardMaterial({ map: dec.doorTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.4, emissive: '#ffffff', emissiveMap: dec.doorTex, emissiveIntensity: 0.15 }));
+  // 문 유리 (아주 옅게 보이도록 얇은 판) 대신 문틀만 보이게 하고, 손잡이는 입체로
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, dd.h * 0.26, 0.06), new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.4 }));
+  handle.position.set(dd.w - 0.14, 0.02, 0.03);
+  hinge.add(doorMesh, handle);
+  group.add(hinge);
+  let open = 0; // 0 닫힘 ~ 1 열림
+  const doorMid = new THREE.Vector3((doorA + doorB) / 2, 0, 0); // 로컬
+
+  // 충돌: 장면 (x, n) → 로컬 (u, v)  (v>0 바깥)
+  const toLocal = (x, n) => {
+    const px = x - A.x, pz = -n - A.z;
+    return [px * dir.x + pz * dir.z, px * N.x + pz * N.z];
+  };
+  return {
+    group,
+    /** 문 열림 애니메이션: 아바타가 문 앞뒤 2.2 m 안이면 열림 */
+    update(dt, p) {
+      let want = 0;
+      if (p) {
+        const [u, v] = toLocal(p.x, -p.z);
+        if (Math.abs(u - (doorA + doorB) / 2) < 1.6 && Math.abs(v) < 2.2) want = 1;
+      }
+      open += (want - open) * (1 - Math.exp(-(want ? 5 : 3) * dt));
+      hinge.rotation.y = open * 1.45; // 안쪽(-z)으로
+    },
+    get doorOpen() { return open; },
+    /** 문 앞 바깥 · 문턱 안 · 실내 가운데 (장면 좌표) — 자동 입장 경로 */
+    path() {
+      const w2 = (u, v) => new THREE.Vector3(u, 0, v).applyQuaternion(group.quaternion).add(group.position);
+      const um = (doorA + doorB) / 2;
+      return [w2(um, 1.4), w2(um, -0.8), w2(cx, -1.9)]; // 실내 앞쪽에 서서 키오스크 2대 · 거울이 함께 보이게
+    },
+    doorWorld() { return new THREE.Vector3((doorA + doorB) / 2, y0 + hh + 0.25, 0.1).applyQuaternion(group.quaternion).add(group.position); },
+    distance(p) {
+      const [u, v] = toLocal(p.x, -p.z);
+      return Math.hypot(Math.max(0, u0 - u, u - u1), v > 0 ? v : 0);
+    },
+    probe(x, n, y) {
+      const [u, v] = toLocal(x, n);
+      if (u < u0 - 0.6 || u > u1 + 0.6 || v < -D - 0.8 || v > 0.9) return null; // 이 구역 밖 → 일반 판정
+      const floor = ground;
+      if (v >= 0.05) return { floor: Math.max(floor, -Infinity), blocked: false, inside: false }; // 문 앞 보도
+      const inDoor = u > doorA + RAD && u < doorB - RAD && open > 0.6; // 문이 열려 있어야 통과
+      if (v > -RAD && !inDoor) return { floor, blocked: true }; // 앞 유리벽
+      if (u < u0 + RAD || u > u1 - RAD || v < -D + RAD) return { floor, blocked: true }; // 옆·뒷벽
+      if (y > ground + CH - 0.3) return { floor, blocked: true }; // 천장 (카메라)
+      // 부스·키오스크 (대략 상자)
+      const boxes = kiosks.map(([kx, kz]) => [kx - 0.35, kx + 0.35, kz - 0.25, kz + 0.25]).concat([[u1 - 0.3, u1, -3.1, -2.1]]); // 키오스크 · 거울 선반
+      for (const [a, b, c, d] of boxes) if (u > a - RAD && u < b + RAD && v > c - RAD && v < d + RAD) return { floor, blocked: true };
+      return { floor, blocked: false, inside: true };
+    },
+  };
+}
+
+/** 매달린 초록 간판 텍스처 */
+function boothSignTexture() {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#c9cdd0'; x.fillRect(0, 0, 1024, 256);
+  x.fillStyle = BOOTH_GREEN; x.fillRect(10, 10, 1004, 236);
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = `800 112px ${FONT}`; x.fillText('증명사진 24', 512, 118);
+  x.font = `700 40px ${FONT}`; x.textAlign = 'right'; x.fillText('황금점', 980, 212);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
 function drawFacade(ctx, W, H, shop) {
   // 좌표: 미터, 원점 = 벽 왼쪽 아래 (y 위쪽)
   ctx.save();
@@ -218,24 +490,9 @@ function drawFacade(ctx, W, H, shop) {
   box(mx + 0.05, y1 - 0.34, bayW - 0.1, 0.3, (bx, by, bw, bh) => { ctx.fillStyle = '#f4f1e6'; ctx.fillRect(bx, by, bw, bh); }); // 문 위 밝은 띠
   box(mx + bayW - doorW, y0, doorW - 0.05, y1 - y0 - 0.4, (bx, by, bw, bh) => drawDoor(ctx, bx, by, bw, bh, shop));
 
-  // 오른쪽 칸: 짙은 유리문 + 반투명 창
+  // 오른쪽 칸: 증명사진 24 (밝은 실내 + 초록·검정 아치 시트지 + 흰 글씨)
   const rx = bayX(2);
-  box(rx + 0.05, y0, bayW * 0.42, y1 - y0 - 0.3, (bx, by, bw, bh) => {
-    glass(ctx, bx, by, bw, bh, 1);
-    ctx.fillStyle = '#1c2125'; ctx.fillRect(bx + bw / 2 - 0.02, by, 0.04, bh);
-    ctx.fillStyle = '#9aa0a4'; ctx.fillRect(bx + bw / 2 - 0.1, by + bh * 0.45, 0.04, bh * 0.14);
-  });
-  box(rx + bayW * 0.46, y0, bayW * 0.54 - 0.05, y1 - y0 - 0.3, (bx, by, bw, bh) => {
-    const g = ctx.createLinearGradient(0, by, 0, by + bh);
-    g.addColorStop(0, '#aeb9bd'); g.addColorStop(1, '#7d8a8f');
-    ctx.fillStyle = g; ctx.fillRect(bx, by, bw, bh);
-    // 붉은 재생 버튼 스티커
-    const pw = Math.min(0.55, bw * 0.3), ph = pw * 0.7, px = bx + bw * 0.62, py = by + bh * 0.3;
-    ctx.fillStyle = '#d62a23'; roundRect(ctx, px, py, pw, ph, ph * 0.22); ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.moveTo(px + pw * 0.4, py + ph * 0.28); ctx.lineTo(px + pw * 0.68, py + ph * 0.5); ctx.lineTo(px + pw * 0.4, py + ph * 0.72); ctx.fill();
-  });
-  box(rx + 0.05, y1 - 0.26, bayW - 0.1, 0.22, (bx, by, bw, bh) => glass(ctx, bx, by, bw, bh));
+  box(rx + 0.05, y0, bayW - 0.1, y1 - y0 - 0.05, (bx, by, bw, bh) => drawPhotoBooth(ctx, bx, by, bw, bh));
 
   // 기둥 (어두운 금속, 세로 홈)
   for (let i = 0; i < 4; i++) {
@@ -352,9 +609,25 @@ export function createStorefront({ lonlat, colliders, roads, heightAt, shop }) {
   const group = new THREE.Group();
   group.name = 'storefront';
   const yBottom = Math.min(ga, gb) - 0.3;
-  const wall = new THREE.Mesh(quad(A, B, ground, ground + H, 0.06, 0, 1, 0, 1), mat);
-  wall.receiveShadow = true;
-  group.add(wall);
+  // 벽면: 증명사진 24 칸(오른쪽 칸 유리면)은 따로 떼어 둠 → 아바타가 다가오면 실제 유리 + 실내로 바꿈
+  const dirW = B.clone().sub(A).normalize();
+  const at = (u) => A.clone().addScaledVector(dirW, u);
+  const colW0 = Math.min(0.5, W * 0.04), bayW0 = (W - colW0 * 4) / 3;
+  const bx0 = colW0 + 2 * (bayW0 + colW0) + 0.05, bx1 = bx0 + bayW0 - 0.1; // 유리면 가로 범위 (A 에서 m)
+  const by0 = 0.32, by1 = SIGN_Y0 - 0.17; // 세로 범위
+  const pieces = [
+    [0, bx0, 0, H], [bx1, W, 0, H], // 왼쪽 · 오른쪽
+    [bx0, bx1, 0, by0], [bx0, bx1, by1, H], // 유리면 아래 · 위
+  ];
+  for (const [u0, u1, v0, v1] of pieces) {
+    const m = new THREE.Mesh(quad(at(u0), at(u1), ground + v0, ground + v1, 0.06, u0 / W, u1 / W, v0 / H, v1 / H), mat);
+    m.receiveShadow = true;
+    group.add(m);
+  }
+  const bayPainted = new THREE.Mesh(quad(at(bx0), at(bx1), ground + by0, ground + by1, 0.06, bx0 / W, bx1 / W, by0 / H, by1 / H), mat);
+  group.add(bayPainted);
+  const booth = buildBoothInterior({ A, dir: dirW, N, ground, u0: bx0, u1: bx1, y0: by0, y1: by1 });
+  group.add(booth.group);
   // 지면이 기운 쪽의 기초
   if (ground - yBottom > 0.05) {
     const base = new THREE.Mesh(quad(A, B, yBottom, ground, 0.06, 0, 1, 0, 0.001), new THREE.MeshStandardMaterial({ color: '#3b3d40', roughness: 0.9 }));
@@ -377,6 +650,30 @@ export function createStorefront({ lonlat, colliders, roads, heightAt, shop }) {
   );
   group.add(body, face);
 
+  // 증명사진 24: 오른쪽 칸 문 위에 매달린 초록 간판 (봉 2개)
+  const colW = Math.min(0.5, W * 0.04), bayW = (W - colW * 4) / 3;
+  const along = colW + 2 * (bayW + colW) + bayW / 2; // 오른쪽 칸 가운데 (A 에서 거리)
+  const sw = Math.min(2.6, bayW * 0.55), sh = sw * 0.25;
+  const signTex = boothSignTexture();
+  const signMat = new THREE.MeshStandardMaterial({ map: signTex, emissive: '#ffffff', emissiveMap: signTex, emissiveIntensity: 0.05, roughness: 0.45 });
+  const hang = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, 0.1), [
+    new THREE.MeshStandardMaterial({ color: '#c9cdd0' }), new THREE.MeshStandardMaterial({ color: '#c9cdd0' }),
+    new THREE.MeshStandardMaterial({ color: '#c9cdd0' }), new THREE.MeshStandardMaterial({ color: '#c9cdd0' }),
+    signMat, signMat,
+  ]);
+  const yTop = ground + SIGN_Y0 - 0.12;
+  hang.position.copy(A).addScaledVector(dir, along).addScaledVector(N, 0.35);
+  hang.position.y = yTop - 0.5 - sh / 2;
+  hang.rotation.y = Math.atan2(N.x, N.z);
+  hang.castShadow = true;
+  group.add(hang);
+  for (const k of [-0.35, 0.35]) {
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.5, 6), new THREE.MeshStandardMaterial({ color: '#b9bdc0', metalness: 0.7, roughness: 0.3 }));
+    rod.position.copy(hang.position).addScaledVector(dir, k * sw);
+    rod.position.y = yTop - 0.25;
+    group.add(rod);
+  }
+
   return {
     group,
     width: W,
@@ -389,10 +686,26 @@ export function createStorefront({ lonlat, colliders, roads, heightAt, shop }) {
       const along = px * dir.x + pz * dir.z, out = px * N.x + pz * N.z;
       return along > -6 && along < W + 6 && out > -1 && out < depth;
     },
+    /** 아바타 위치에 따라 실내 보이기 (가까우면 그림 대신 실제 유리 + 실내) */
+    setInteriorView(pos, dt = 0) {
+      const near = !!pos && booth.distance(pos) < 14;
+      bayPainted.visible = !near;
+      booth.group.visible = near;
+      booth.update(dt, near ? pos : null);
+    },
+    boothPath: () => booth.path(),
+    boothDoorTop: () => booth.doorWorld(),
+    boothDistance: (p) => booth.distance(p),
+    /** 실내 충돌 (Player.probe 에서 건물 충돌보다 먼저 확인) */
+    probeInterior: (x, n, y) => booth.probe(x, n, y),
+    /** 증명사진 24 문 앞 · 실내 가운데 (장면 좌표) */
+    boothDoor: at(bx0 + (bx1 - bx0) * 0.2).addScaledVector(N, 1.5).setY(ground),
+    boothCenter: at((bx0 + bx1) / 2).addScaledVector(N, -3).setY(ground),
     /** 밤에는 간판·진열창이 빛남 */
     update(night) {
       mat.emissiveIntensity = 0.12 * night;
       face.material.emissiveIntensity = 0.05 + 0.85 * night;
+      signMat.emissiveIntensity = 0.05 + 0.8 * night;
     },
   };
 }

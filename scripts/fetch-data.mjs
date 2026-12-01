@@ -789,6 +789,75 @@ async function queryPlaces(bbox) {
   return { areas, pois };
 }
 
+// ───────────────────────── 9. 산 (숲 영역 · 넓은 항공사진 · 원경 지형) ─────────────────────────
+const tileToLon = (x, z) => (x / 2 ** z) * 360 - 180;
+const tileToLat = (y, z) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI;
+
+/**
+ * 산을 사실적으로 그리기 위한 데이터
+ *  - nature.json : OSM 숲(landuse=forest, natural=wood/scrub) · 공원 영역 (지형 타일 범위 전체)
+ *  - 항공사진    : 지형(z15) 타일 범위 전체를 z17 로 (산이 bbox 밖까지 이어지므로)
+ *  - 원경        : 반경 약 15 km 지형 z12 + 항공사진 z14 (도시를 둘러싼 산 능선)
+ */
+async function fetchNature(meta, env) {
+  console.log('[9] 산 (숲 영역 · 항공사진 확장 · 원경 지형)');
+  const t = meta.terrain;
+  const ext = [tileToLon(t.x0, t.z), tileToLat(t.y1 + 1, t.z), tileToLon(t.x1 + 1, t.z), tileToLat(t.y0, t.z)]; // w,s,e,n
+  const B = `(${ext[1]},${ext[0]},${ext[3]},${ext[2]})`;
+  const data = await overpass(`[out:json][timeout:180];(
+    way["landuse"="forest"]${B}; relation["landuse"="forest"]${B};
+    way["natural"~"^(wood|scrub)$"]${B}; relation["natural"~"^(wood|scrub)$"]${B};
+    way["leisure"~"^(park|nature_reserve)$"]${B}; relation["leisure"~"^(park|nature_reserve)$"]${B};
+  );out geom;`);
+  const forests = [], parks = [];
+  for (const el of data.elements) {
+    const tg = el.tags ?? {};
+    let rings = [];
+    if (el.type === 'way' && el.geometry) rings = [el.geometry.map((p) => [p.lon, p.lat])];
+    else if (el.type === 'relation') rings = stitchRings(el.members.filter((m) => m.role === 'outer' && m.geometry).map((m) => m.geometry.map((p) => [p.lon, p.lat])));
+    const isPark = tg.leisure === 'park' || tg.leisure === 'nature_reserve';
+    for (const r of rings) if (r.length >= 4) (isPark ? parks : forests).push({ name: tg.name ?? '', kind: tg.landuse ?? tg.natural ?? tg.leisure, ring: r });
+  }
+  // 산봉우리 (원경 범위까지: 이름 · 해발)
+  const fr = tileRange([meta.center[0], meta.center[1], meta.center[0], meta.center[1]], 12, 15000);
+  const FB = `(${tileToLat(fr.y1 + 1, 12)},${tileToLon(fr.x0, 12)},${tileToLat(fr.y0, 12)},${tileToLon(fr.x1 + 1, 12)})`;
+  const pk = await overpass(`[out:json][timeout:120];node["natural"~"^(peak|hill)$"]["name"]${FB};out;`).catch((e) => {
+    console.warn('  ! 산봉우리 실패:', e.message);
+    return { elements: [] };
+  });
+  const peaks = pk.elements.map((el) => ({ name: el.tags.name, ele: Number(String(el.tags.ele ?? '').replace(/[^\d.]/g, '')) || null, lon: el.lon, lat: el.lat }));
+  console.log(`  숲 ${forests.length}개 · 공원 ${parks.length}개 · 봉우리 ${peaks.length}곳`);
+  writeJSON('nature.json', { forests, parks, peaks });
+
+  // 항공사진: 지형 범위 전체 (z17)
+  const key = vworldKey(env);
+  const domain = env.VWORLD_DOMAIN;
+  const vw = (layer) => (z, x, y) => `https://api.vworld.kr/req/wmts/1.0.0/${key}/${layer}/${z}/${y}/${x}.jpeg${domain ? `?domain=${encodeURIComponent(domain)}` : ''}`;
+  const hdr = domain ? { Referer: domain } : {};
+  if (key && !args.has('--no-imagery')) {
+    const k = 2 ** (17 - t.z);
+    const img = { z: 17, x0: t.x0 * k, x1: (t.x1 + 1) * k - 1, y0: t.y0 * k, y1: (t.y1 + 1) * k - 1 };
+    console.log(`  항공사진 확장 z17 ${(img.x1 - img.x0 + 1) * (img.y1 - img.y0 + 1)}장`);
+    await downloadTiles(img, 'imagery', vw('Satellite'), 'jpeg', hdr);
+    meta.imagery = { ...img, path: 'imagery/{z}/{x}/{y}.jpeg' };
+  }
+
+  // 원경: 중심에서 반경 ~15 km
+  const far = tileRange([meta.center[0], meta.center[1], meta.center[0], meta.center[1]], 12, 15000);
+  await downloadTiles(far, 'terrain', (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`, 'png');
+  meta.farTerrain = { ...far, path: 'terrain/{z}/{x}/{y}.png' };
+  if (key && !args.has('--no-imagery')) {
+    const k = 2 ** (14 - 12);
+    const fi = { z: 14, x0: far.x0 * k, x1: (far.x1 + 1) * k - 1, y0: far.y0 * k, y1: (far.y1 + 1) * k - 1 };
+    console.log(`  원경 항공사진 z14 ${(fi.x1 - fi.x0 + 1) * (fi.y1 - fi.y0 + 1)}장`);
+    try {
+      await downloadTiles(fi, 'imagery', vw('Satellite'), 'jpeg', hdr);
+      meta.farImagery = { ...fi, path: 'imagery/{z}/{x}/{y}.jpeg' };
+    } catch (e) { console.warn('  ! 원경 항공사진 실패:', e.message); }
+  }
+  writeJSON('meta.json', meta);
+}
+
 // ───────────────────────── 8. 철도 (도시철도 3호선 모노레일 등) ─────────────────────────
 /** OSM 철도 선로 + 역 (bbox 바깥 400m 까지: 화면 가장자리에서 끊기지 않게) */
 async function fetchRail(bbox) {
@@ -905,6 +974,12 @@ if (args.has('--places-only')) {
   console.log('완료.');
   process.exit(0);
 }
+if (args.has('--nature-only')) {
+  const meta = JSON.parse(fs.readFileSync(path.join(OUT, 'meta.json'), 'utf8'));
+  await fetchNature(meta, env);
+  console.log('완료.');
+  process.exit(0);
+}
 if (args.has('--rail-only')) {
   const meta = JSON.parse(fs.readFileSync(path.join(OUT, 'meta.json'), 'utf8'));
   await fetchRail(meta.bbox);
@@ -938,7 +1013,7 @@ const bus = await fetchBus(bbox, env).catch((e) => {
   console.warn('  ! 버스 정보 실패:', e.message);
   return null;
 });
-writeJSON('meta.json', {
+const metaOut = {
   name: '대구광역시 수성구 황금동',
   bbox,
   center: [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2],
@@ -947,5 +1022,7 @@ writeJSON('meta.json', {
   terrain,
   imagery,
   fetchedAt: new Date().toISOString(),
-});
+};
+writeJSON('meta.json', metaOut);
+if (terrain) await fetchNature(metaOut, env).catch((e) => console.warn('  ! 산 데이터 실패:', e.message)); // meta.json 에 확장 범위 기록
 console.log('완료.');

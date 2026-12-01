@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { resolve, Shake } from './physics.js';
 
 /**
  * 쿼드콥터 드론 (외부 에셋 없음)
@@ -91,6 +92,13 @@ export class Drone {
     this.chaseYaw = 0; // 추적 카메라 좌우 오프셋
     this.chaseDist = 7;
     this.keys = new Set();
+    this.tumble = 0; // 충돌로 균형을 잃은 시간 (추락 · 회전)
+    this.spin = 0;
+    this.shake = new Shake();
+    this.impacts = 0;
+    this.contact = null; // 외부에서 주입: 건물 벽 (x, z, y, r)
+    this.carHit = null; // 차량 (x, y, z, r)
+    this.onCarHit = null;
     this.active = false;
     this.camPos = new THREE.Vector3();
 
@@ -180,24 +188,39 @@ export class Drone {
     const ty = up * (boost ? DRONE.climbBoost : DRONE.climb);
 
     const a = 1 - Math.exp(-2.2 * dt); // 관성
-    const ax = (tx - this.vel.x) * a, az = (tz - this.vel.z) * a;
-    this.vel.x += ax;
-    this.vel.z += az;
-    this.vel.y += (ty - this.vel.y) * (1 - Math.exp(-3 * dt));
+    let ax = 0, az = 0;
+    if (this.tumble > 0) {
+      // 균형 상실: 조종 불가, 프로펠러 힘이 약해져 떨어짐 → 시간이 지나면 회복
+      this.tumble -= dt;
+      this.vel.y -= 9.8 * 0.7 * dt;
+      this.vel.x *= Math.exp(-0.6 * dt); this.vel.z *= Math.exp(-0.6 * dt);
+    } else {
+      ax = (tx - this.vel.x) * a; az = (tz - this.vel.z) * a;
+      this.vel.x += ax;
+      this.vel.z += az;
+      this.vel.y += (ty - this.vel.y) * (1 - Math.exp(-3 * dt));
+    }
 
-    // 이동 + 충돌 (빠를 때 잘게 나눔)
-    const n = Math.max(1, Math.ceil((Math.hypot(this.vel.x, this.vel.z) * dt) / 0.8));
+    // 이동 + 충돌: 건물 벽 · 차량에 부딪히면 반사 (빠를 때 잘게 나눔)
+    const n = Math.max(1, Math.ceil((Math.hypot(this.vel.x, this.vel.z) * dt) / 0.5));
     for (let i = 0; i < n; i++) {
-      const dx = (this.vel.x * dt) / n, dz = (this.vel.z * dt) / n;
-      const y = this.pos.y - 0.3;
-      if (!this.probe(this.pos.x + dx, this.pos.z + dz, y).blocked) { this.pos.x += dx; this.pos.z += dz; }
-      else if (!this.probe(this.pos.x + dx, this.pos.z, y).blocked) { this.pos.x += dx; this.vel.z = 0; }
-      else if (!this.probe(this.pos.x, this.pos.z + dz, y).blocked) { this.pos.z += dz; this.vel.x = 0; }
-      else { this.vel.x = 0; this.vel.z = 0; break; }
+      this.pos.x += (this.vel.x * dt) / n;
+      this.pos.z += (this.vel.z * dt) / n;
+      for (const hit of [this.contact?.(this.pos.x, this.pos.z, this.pos.y - 0.3, 0.9), this.carHit?.(this.pos.x, this.pos.y, this.pos.z, 0.9)]) {
+        if (!hit) continue;
+        this.pos.x += hit.nx * hit.depth;
+        this.pos.z += hit.nz * hit.depth;
+        const impact = resolve(this.vel, hit, 0.45, 0.2);
+        if (impact > 0.5) this.onImpact(impact, hit);
+      }
     }
     this.pos.y += this.vel.y * dt;
     const floor = this.probe(this.pos.x, this.pos.z, this.pos.y - 0.3).floor;
-    if (this.pos.y < floor + 0.35) { this.pos.y = floor + 0.35; if (this.vel.y < 0) this.vel.y = 0; }
+    if (this.pos.y < floor + 0.35) {
+      this.pos.y = floor + 0.35;
+      if (this.vel.y < -3) { this.onImpact(-this.vel.y, { nx: 0, nz: 0 }); this.vel.y = -this.vel.y * 0.3; } // 바닥에 튕김
+      else if (this.vel.y < 0) this.vel.y = 0;
+    }
     if (this.pos.y > floor + DRONE.maxAGL) { this.pos.y = floor + DRONE.maxAGL; if (this.vel.y > 0) this.vel.y = 0; }
 
     // 기체 자세: 기체 기준 속도/가속에 따라 기울임
@@ -211,12 +234,27 @@ export class Drone {
     const roll = THREE.MathUtils.clamp(-(vR / DRONE.boost) * 0.35 - aR * 0.02, -0.5, 0.5);
     m.tilt.rotation.x += (pitch - m.tilt.rotation.x) * (1 - Math.exp(-6 * dt));
     m.tilt.rotation.z += (roll - m.tilt.rotation.z) * (1 - Math.exp(-6 * dt));
-    const spin = 60 + Math.hypot(this.vel.x, this.vel.y, this.vel.z) * 2;
+    const spin = (this.tumble > 0 ? 15 : 60) + Math.hypot(this.vel.x, this.vel.y, this.vel.z) * 2;
     for (const p of m.props) p.rotation.y += p.userData.dir * spin * dt;
+    if (this.tumble > 0) { // 빙글빙글 흔들림
+      this.spin += dt * 9;
+      m.tilt.rotation.z = Math.sin(this.spin) * 0.7 * Math.min(1, this.tumble);
+      m.tilt.rotation.x = Math.cos(this.spin * 1.3) * 0.5 * Math.min(1, this.tumble);
+      m.root.rotation.y += this.spin * 0.3;
+    }
     m.strobe.visible = performance.now() % 1200 < 120;
     m.gimbal.rotation.x = this.gimbalPitch;
 
     this.updateCamera(dt);
+    this.shake.apply(this.camera, dt);
+  }
+
+  /** 충돌: 세게 부딪히면(약 22 km/h 이상) 균형을 잃고 떨어지다 회복 */
+  onImpact(impact, hit) {
+    this.impacts++;
+    this.shake.hit(impact);
+    if (hit.car) this.onCarHit?.(hit, impact);
+    if (impact > 6 && this.tumble <= 0) { this.tumble = Math.min(2.5, 0.8 + impact * 0.08); this.spin = 0; }
   }
 
   updateCamera(dt) {

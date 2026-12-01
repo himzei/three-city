@@ -6,6 +6,7 @@ const GRAVITY = 28;
 const JUMP = 9;
 const STEP_UP = 0.7; // 이 높이 이하 턱은 올라감
 const RADIUS = 0.35;
+const EYE = 1.15, CAM_H = 1.0; // 아바타를 2/3 크기(키 약 1.27 m)로 줄인 뒤의 눈높이 · 카메라 기준 높이
 
 /** 건물 외곽선 공간 격자 (점 질의용) */
 class ColliderGrid {
@@ -54,6 +55,7 @@ export class Player {
     this.camera = camera;
     this.heightAt = heightAt;
     this.grid = new ColliderGrid(colliders);
+    this.interiors = []; // (x, n, y) => { floor, blocked } | null
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.facing = 0;
@@ -105,6 +107,11 @@ export class Player {
   /** (x, z) 지점의 바닥 높이와 막힘 여부. y = 현재 발 높이 */
   probe(x, z, y) {
     const n = -z;
+    // 들어갈 수 있는 실내(증명사진 24 등)는 건물 충돌보다 먼저
+    for (const it of this.interiors) {
+      const r = it(x, n, y);
+      if (r) return r;
+    }
     let floor = this.heightAt(x, n);
     let blocked = false;
     for (const c of this.grid.query(x, n)) {
@@ -115,6 +122,44 @@ export class Player {
       else blocked = true;
     }
     return { floor, blocked };
+  }
+
+  /**
+   * 건물 벽 접촉: 반경 r 원이 높이 y 에서 막히는 건물과 겹치면 { nx, nz, depth } (장면 좌표, 벽 바깥쪽 법선)
+   */
+  contact(x, z, y, r) {
+    const n = -z;
+    let best = null;
+    for (const c of this.grid.query(x, n)) {
+      const b = c.box;
+      if (x < b[0] - r || x > b[2] + r || n < b[1] - r || n > b[3] + r) continue;
+      if (y >= c.top - 0.2) continue; // 지붕 위
+      const pts = c.pts;
+      let inside = false, d2 = Infinity, cx = 0, cy = 0;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [ax, ay] = pts[i], [bx, by] = pts[j];
+        if (ay > n !== by > n && x < ((bx - ax) * (n - ay)) / (by - ay) + ax) inside = !inside;
+        const dx = bx - ax, dy = by - ay;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (n - ay) * dy) / (dx * dx + dy * dy || 1)));
+        const px = ax + t * dx, py = ay + t * dy;
+        const d = (px - x) ** 2 + (py - n) ** 2;
+        if (d < d2) { d2 = d; cx = px; cy = py; }
+      }
+      const d = Math.sqrt(d2);
+      if (!inside && d >= r) continue;
+      // 법선: 가장 가까운 벽 점 → 현재 위치 (안쪽이면 반대)
+      let ne = (x - cx) / (d || 1), nn = (n - cy) / (d || 1);
+      if (inside) { ne = -ne; nn = -nn; }
+      const depth = inside ? r + d : r - d;
+      if (!best || depth > best.depth) best = { nx: ne, nz: -nn, depth };
+    }
+    return best;
+  }
+
+  /** 지점들을 차례로 걸어감 (키를 누르면 취소) */
+  walkTo(points, faceYaw = null) {
+    this.route = points.map((p) => p.clone());
+    this.routeYaw = faceYaw; // 도착하면 이 방향을 바라봄 (카메라 yaw)
   }
 
   placeAt(x, z, y) {
@@ -166,6 +211,22 @@ export class Player {
       const side = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
       const sy = Math.sin(this.camYaw), cy = Math.cos(this.camYaw);
       let mx = -sy * fwd + cy * side, mz = -cy * fwd - sy * side;
+      // 자동 걷기 (walkTo): 키를 누르지 않을 때만 다음 지점으로
+      if (this.route?.length) {
+        if (fwd || side) this.route = null; // 직접 조작하면 취소
+        else {
+          const t = this.route[0];
+          const dx = t.x - this.pos.x, dz = t.z - this.pos.z, dl = Math.hypot(dx, dz);
+          if (dl < 0.3) {
+            this.route.shift();
+            if (!this.route.length) {
+              this.route = null;
+              if (this.routeYaw != null) { this.camYaw = this.routeYaw; this.facing = this.routeYaw + Math.PI; }
+            }
+          }
+          else { mx = dx / dl; mz = dz / dl; }
+        }
+      }
       const ml = Math.hypot(mx, mz);
       if (ml > 0) { mx /= ml; mz /= ml; }
 
@@ -222,8 +283,23 @@ export class Player {
     r.position.copy(this.pos);
     this.avatar.update(dt, { speed: this.speed, grounded: this.grounded, flying: this.flying || !!this.dash, vy: this.vel.y, camDist: this.camDist });
 
+    // 실내(증명사진 24 등)에 들어가면 1인칭: 좁은 방에서 3인칭 카메라가 벽에 막히므로 눈높이에서 봄
+    const indoor = !!this.probe(this.pos.x, this.pos.z, this.pos.y).inside;
+    if (indoor !== this.indoor) {
+      this.indoor = indoor;
+      if (indoor) this.camPitch = Math.min(this.camPitch, 0.1);
+    }
+    r.visible = !indoor;
+    if (indoor) {
+      const eye = new THREE.Vector3(this.pos.x, this.pos.y + EYE, this.pos.z);
+      const cp = Math.cos(this.camPitch);
+      this.camera.position.copy(eye);
+      this.camera.lookAt(eye.x - Math.sin(this.camYaw) * cp, eye.y - Math.sin(this.camPitch), eye.z - Math.cos(this.camYaw) * cp);
+      return eye;
+    }
+
     // 3인칭 카메라
-    const target = new THREE.Vector3(this.pos.x, this.pos.y + 1.5, this.pos.z);
+    const target = new THREE.Vector3(this.pos.x, this.pos.y + CAM_H, this.pos.z);
     const cp = Math.cos(this.camPitch);
     const cam = this.camera;
     cam.position.set(

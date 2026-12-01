@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applySeasonToTrees } from './season.js';
 import { project } from './geo.js';
 
 /**
@@ -138,9 +139,11 @@ export class StreetFurniture {
 
     // 가로수: 줄기 + 수관
     inst(new THREE.CylinderGeometry(0.14, 0.2, 2.8, 7).translate(0, 1.4, 0), new THREE.MeshStandardMaterial({ color: '#5a4636', roughness: 1 }), trees, true);
-    const crown = inst(new THREE.IcosahedronGeometry(2.1, 1).scale(1, 1.15, 1).translate(0, 4.4, 0), new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), trees, true);
+    const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
+    applySeasonToTrees(crownMat, { forestKind: false }); // 가로수(은행·느티 등)도 계절색
+    const crown = inst(new THREE.IcosahedronGeometry(2.1, 1).scale(1, 1.15, 1).translate(0, 4.4, 0), crownMat, trees, true);
     const col = new THREE.Color();
-    trees.forEach((t, i) => crown.setColorAt(i, col.setHSL(0.24 + t.hue * 0.1, 0.42 + t.hue * 0.15, 0.2 + ((t.hue * 7) % 1) * 0.1)));
+    trees.forEach((t, i) => crown.setColorAt(i, col.setHSL(0.25 + t.hue * 0.06, 0.38 + t.hue * 0.15, 0.24 + ((t.hue * 7) % 1) * 0.08, THREE.SRGBColorSpace)) /* sRGB 기준: 숲 나무와 같은 짙은 녹색 */);
     if (trees.length) crown.instanceColor.needsUpdate = true;
 
     // 신호등: 기둥 + 도로 위 팔(-x) + 등함 + 적·황·녹

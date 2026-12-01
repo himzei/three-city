@@ -12,13 +12,17 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { setOrigin, project, unproject, densify } from './geo.js';
-import { createTerrain, flatTerrain } from './terrain.js';
+import { createTerrain, flatTerrain, createFarTerrain } from './terrain.js';
+import { Forest } from './forest.js';
+import { seasonUniform, seasonFromDate, seasonLabel, SEASON_VALUE } from './season.js';
 import { buildBuildings, findRange, CATEGORIES, useLabel } from './buildings.js';
 import { createStorefront } from './storefront.js';
 import { RailLayer } from './rail.js';
 import { Quality, PRESETS } from './quality.js';
 import { store, watch, shallowEq } from './store.js';
 import { loadData, busFeed } from './queries.js';
+import { BusSim } from './bussim.js';
+import { Motorbike } from './motorbike.js';
 import { ROUTE_COLORS as BUS_COLORS } from './bus.js';
 import { buildRoads } from './roads.js';
 import { createAvatar } from './avatar.js';
@@ -30,7 +34,9 @@ import { RoadviewPanel } from './roadview.js';
 import { StreetFurniture } from './street.js';
 import { BusLayer, ROUTE_COLORS } from './bus.js';
 
-const $ = (id) => document.getElementById(id);
+// 패널에서 지운 항목(id 없음)도 코드가 그대로 동작하도록 빈 요소를 돌려줌
+const $missing = new Map();
+const $ = (id) => document.getElementById(id) ?? ($missing.get(id) || $missing.set(id, document.createElement('input')).get(id));
 const params = new URLSearchParams(location.search);
 
 // ───────────────────────── 렌더러 / 장면 ─────────────────────────
@@ -101,10 +107,37 @@ const sunDir = new THREE.Vector3();
 const C = (c) => new THREE.Color(c);
 
 /** hour(5~21) → 태양 위치·조명·하늘·야간 창문 */
+/**
+ * 태양 위치 (근사식, 오차 1° 안팎): 고도·방위(북=0°, 시계방향)
+ * date: 실제 시각(Date), lat/lon: 도
+ */
+function sunPosition(date, lat, lon) {
+  const rad = Math.PI / 180;
+  const d = date.getTime() / 86400000 - 10957.5; // J2000.0 부터 일수
+  const g = (357.529 + 0.98560028 * d) * rad;
+  const q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+  const e = (23.439 - 0.00000036 * d) * rad;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+  const dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const gmst = (((18.697374558 + 24.06570982441908 * d) % 24) + 24) % 24;
+  const H = (gmst * 15 + lon) * rad - ra;
+  const phi = lat * rad;
+  const alt = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H));
+  const az = Math.atan2(-Math.sin(H), Math.tan(dec) * Math.cos(phi) - Math.sin(phi) * Math.cos(H));
+  return { elev: alt / rad, az: ((az / rad) + 360) % 360 };
+}
+/** 오늘(한국 날짜)의 hour 시 → Date (KST = UTC+9) */
+function kstDate(hour) {
+  const k = new Date(Date.now() + 9 * 3600e3); // 한국 날짜
+  return new Date(Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate()) + (hour - 9) * 3600e3);
+}
+
 function setTime(hour) {
-  // 단순 궤적: 6시 동쪽 일출 → 12시 남중(고도 50°) → 18시 서쪽 일몰
-  const elev = 50 * Math.sin((Math.PI * (hour - 6)) / 12);
-  const az = THREE.MathUtils.degToRad(90 + ((hour - 6) / 12) * 180); // 방위각: 동 90° → 남 180° → 서 270°
+  // 실제 태양 궤적 (오늘 날짜 · 황금동 위치) — 12월이면 늦게 뜨고 일찍 지며 한낮에도 낮게 뜸
+  const sp = sunPosition(kstDate(hour), 35.8406, 128.632);
+  const elev = sp.elev;
+  const az = THREE.MathUtils.degToRad(sp.az);
   const alt = THREE.MathUtils.degToRad(Math.max(elev, -8));
   // 장면 좌표: 동=+x, 북=−z
   sunDir.set(Math.sin(az) * Math.cos(alt), Math.sin(alt), -Math.cos(az) * Math.cos(alt));
@@ -156,9 +189,12 @@ Object.values(groups).forEach((g) => scene.add(g));
 let buildingMesh = null, ranges = [];
 let player = null, terrainMesh = null, busLayer = null, followBus = null, drone = null, labels = null;
 let rangeIndex = new Map();
-let traffic = null, roadview = null, startMarker = null, street = null, storefront = null, busFeedCtl = null, rail = null;
+let busSim = null, simRetry = null;
+let bike = null, dronePark = null, droneLaunch = null; // 세워 둔 오토바이 · 드론
+let traffic = null, roadview = null, startMarker = null, street = null, storefront = null, busFeedCtl = null, rail = null, forest = null, farTerrain = null;
 let terrainInfo = null, busStops = [], busRoutes = new Map(), selected = null, flyAnim = null;
 const avatar = createAvatar();
+avatar.root.scale.setScalar(2 / 3); // 키 약 1.27 m
 avatar.root.visible = false;
 scene.add(avatar.root);
 const status = (t) => store.getState().setLoading(t);
@@ -175,13 +211,14 @@ async function load() {
   const placesQ = loadData('places', { optional: true }).catch(() => null);
   const busQ = loadData('bus', { optional: true }).catch(() => null);
   const railQ = loadData('rail', { optional: true }).catch(() => null);
+  const natureQ = loadData('nature', { optional: true }).catch(() => null);
   const [meta, boundary, buildings, roads] = await Promise.all(['meta', 'boundary', 'buildings', 'roads'].map((n) => loadData(n)));
   setOrigin(meta.center);
 
   status('지형 생성 중…');
   let terrain;
   try {
-    terrain = meta.terrain ? await createTerrain(meta, params.has('noimagery') ? null : meta.imagery) : flatTerrain();
+    terrain = meta.terrain ? await createTerrain(meta, params.has('noimagery') ? null : meta.imagery, { vz: store.getState().vz }) : flatTerrain();
   } catch (e) {
     console.warn('지형 실패, 평지로 대체', e);
     terrain = flatTerrain();
@@ -189,6 +226,16 @@ async function load() {
   groups.terrain.add(terrain.group);
   const { heightAt } = terrain;
   terrainInfo = terrain;
+  // 원경 산 (반경 ~20 km): 기다리지 않고 뒤에서 생성
+  if (meta.farTerrain && terrain.extent && !params.has('nofar')) {
+    createFarTerrain(meta, terrain.base, terrain.extent, { vz: terrain.vz }).then((f) => {
+      farTerrain = f;
+      groups.terrain.add(f.mesh);
+      terrain.farPlane.position.y = -80; // 평면은 원경 지형 아래로
+      Object.assign(scene.fog, { near: 3500, far: 32000 }); // 멀리 능선이 보이도록 안개를 멀리
+      f.mesh.visible = store.getState().layers.forest;
+    }).catch((e) => console.warn('원경 지형 실패', e));
+  }
 
   status('도로 생성 중…');
   groups.roads.add(buildRoads(roads, heightAt, { hasImagery: terrain.hasImagery }).group);
@@ -216,11 +263,21 @@ async function load() {
   terrainMesh.geometry.computeBoundsTree();
   rangeIndex = new Map(ranges.map((r, i) => [r, i]));
   player = new Player({ avatar, camera, dom: renderer.domElement, heightAt, colliders: b.colliders });
+  if (import.meta.env.DEV) window.__player = player;
   drone = new Drone({ scene, camera, dom: renderer.domElement, heightAt, probe: (x, z, y) => player.probe(x, z, y) });
 
   // 청솔로 15: 실제 1층 상가 모습(노란 간판 · 유리문 · 커튼월)으로 도로 쪽 외벽을 덮음
   storefront = createStorefront({ lonlat: START.lonlat, colliders: b.colliders, roads, heightAt, shop: START.shop });
   if (storefront) groups.buildings.add(storefront.group);
+  if (storefront) player.interiors.push(storefront.probeInterior); // 아바타가 증명사진 24 안으로
+  // 충돌 물리: 건물 벽 · 차량 (부딪힌 차는 밀려나 잠시 멈춤)
+  const contact = (x, z, y, r) => player.contact(x, z, y, r);
+  const carHit = (x, y, z, r) => traffic?.hitTest(x, y, z, r);
+  const onCarHit = (hit, impact) => traffic?.bump(hit.car, hit.nx, hit.nz, impact);
+  bike = new Motorbike({ scene, probe: (x, z, y) => player.probe(x, z, y), contact, carHit, onCarHit });
+  Object.assign(drone, { contact, carHit, onCarHit });
+  if (import.meta.env.DEV) window.__drone = drone;
+  if (import.meta.env.DEV) window.__bike = bike;
   if (import.meta.env.DEV) window.__storefront = storefront;
 
   // 가로등 · 가로수 · 신호등 (건물 안에는 세우지 않음)
@@ -228,6 +285,20 @@ async function load() {
   scene.add(street.group);
   $('tgStreetN').textContent = `가로등 ${street.count.lamps.toLocaleString()} · 가로수 ${street.count.trees.toLocaleString()} · 신호등 ${street.count.signals.toLocaleString()}`;
   if (import.meta.env.DEV) window.__street = street;
+
+  // 산림: 항공사진의 짙은 녹지 + OSM 숲·공원 영역에 입체 나무
+  status('숲 생성 중…');
+  const nature = await natureQ;
+  forest = new Forest({
+    imagery: terrain.imagery, extent: terrain.extent, heightAt, roads, nature,
+    blocked: (e, n) => player.probe(e, -n, -1e6).blocked,
+  });
+  scene.add(forest.group);
+  $('tgForestN').textContent = forest.count ? `나무 ${forest.count.toLocaleString()}그루 · 원경 반경 20 km` : '항공사진이 없어 숲을 만들지 못했습니다';
+  if (import.meta.env.DEV) window.__forest = forest;
+
+  const vzNote = terrain.vz !== 1 ? ` · 높이 ×${terrain.vz}` : '';
+  $('tgContourN').textContent = terrain.elevationAt ? `해발 ${Math.round(terrain.base)}~${Math.round(terrain.base + terrain.relief)} m (황금동)${vzNote}` : '';
 
   // 도시철도 3호선 (고가 모노레일: 궤도빔 · 교각 · 역사 · 열차)
   const railData = await railQ;
@@ -263,8 +334,17 @@ async function load() {
     scene.add(busLayer.group);
     const cov = busLayer.routeCoverage;
     busLayer.onStatus = (t) => store.getState().setBusStatus(`${t} · 실제 노선 경로 ${cov.withPath}/${cov.total}`);
-    busFeedCtl = busFeed({ onData: (j) => busLayer.receive(j), onError: (e) => busLayer.fail(e) });
-    renderRouteList(busMeta.routes);
+    // 실시간 위치 → 실패하면(키 없음·배포 환경 등) 모의 운행 애니메이션, 1분마다 실시간 재시도
+    busSim = new BusSim({ layer: busLayer, bus: busMeta });
+    busFeedCtl = busFeed({
+      onData: (j) => {
+        if (busSim.running) { busSim.stop(); clearInterval(simRetry); }
+        busLayer.receive(j);
+      },
+      onError: () => (busSim.running ? busFeedCtl.stop() : startBusSim()), // 모의 운행 중 재시도 실패 → 다시 1분 대기
+    });
+    if (params.has('bussim')) setTimeout(() => startBusSim(), 0); // 강제 모의 운행
+    if (import.meta.env.DEV) window.__busSim = busSim;
     if (import.meta.env.DEV) Object.assign(window, { __bus: busLayer, __camera: camera, __controls: controls, __project: project }); // 디버그용 (개발 서버에서만)
   } else {
     store.getState().setBusStatus('bus.json 없음 — npm run fetch 로 정류소·노선 수집');
@@ -304,8 +384,10 @@ async function load() {
   store.getState().setLoading(null);
   // 기본 시작: 드론 뷰 (청솔로 15 상가 앞 도로 위에서 정면을 바라봄)
   //   ?avatar → 아바타, ?map → 기존 지도 탐색 모드
-  if (params.has('avatar')) enterAvatar();
-  else if (!params.has('map') && !params.has('cam')) enterDrone(START_DRONE);
+  // 기본 시작: 아바타 모드 — 청솔로 15 사진관(증명사진 24) 문 바로 앞에서 가게를 바라봄
+  //   ?drone → 드론, ?map → 지도 탐색 모드, ?start=경도,위도 → 그 위치에 아바타
+  if (params.has('drone')) enterDrone(START_DRONE);
+  else if (!params.has('map') && !params.has('cam')) startAtPhotoStudio();
 }
 
 // ───────────────────────── UI ─────────────────────────
@@ -313,17 +395,28 @@ $('legend').innerHTML = CATEGORIES.map((c) => `<span><i style="background:${c.co
 $('legend').style.display = 'none';
 // 패널 입력 → store (장면은 store 를 구독해서 바뀜)
 const act = store.getState();
-const LAYER_INPUTS = { tgBld: 'buildings', tgRoad: 'roads', tgBnd: 'boundary', tgNames: 'names', tgStreet: 'street', tgCars: 'cars', tgBus: 'bus', tgRouteLine: 'routeLine', tgRail: 'rail' };
+const LAYER_INPUTS = { tgBld: 'buildings', tgRoad: 'roads', tgBnd: 'boundary', tgNames: 'names', tgStreet: 'street', tgCars: 'cars', tgBus: 'bus', tgRouteLine: 'routeLine', tgRail: 'rail', tgForest: 'forest', tgContour: 'contour' };
 for (const [id, key] of Object.entries(LAYER_INPUTS)) $(id).onchange = (e) => act.setLayer(key, e.target.checked);
 $('carCount').oninput = (e) => act.setCarCount(Number(e.target.value));
 $('tgAO').onchange = (e) => act.setAo(e.target.checked);
 $('mode').onchange = (e) => act.setColorMode(e.target.value);
-$('time').oninput = (e) => act.setTime(Number(e.target.value));
+$('time').oninput = (e) => { act.setTimeAuto(false); act.setTime(Number(e.target.value)); };
+$('timeAuto').onchange = (e) => act.setTimeAuto(e.target.checked);
+/** 현재 시각 (시 단위 소수) */
+const nowHours = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; };
+let timeTimer = null;
 $('quality').onchange = (e) => act.setQuality(e.target.value);
+$('season').onchange = (e) => act.setSeason(e.target.value);
 $('btnReset').onclick = () => act.resetSettings();
+$('vz').onchange = (e) => {
+  act.setVz(Number(e.target.value));
+  $('status').textContent = '높이 배율 적용 중… (다시 불러옵니다)';
+  $('status').style.display = '';
+  setTimeout(() => location.reload(), 50); // 지형·건물·도로를 새 높이로 다시 생성
+};
 
 // URL 이 우선: ?t=시각, ?q=high|balanced|performance
-if (params.has('t')) act.setTime(Number(params.get('t')));
+if (params.has('t')) { act.setTimeAuto(false); act.setTime(Number(params.get('t'))); }
 if (PRESETS[params.get('q')]) act.setQuality(params.get('q'));
 
 // store → 패널 표시
@@ -332,9 +425,26 @@ watch((s) => s.carCount, (n) => { $('carCount').value = n; $('carCountV').textCo
 watch((s) => s.ao, (on) => ($('tgAO').checked = on));
 watch((s) => s.colorMode, (m) => { $('mode').value = m; $('legend').style.display = m === 'real' ? 'none' : ''; });
 watch((s) => s.time, (t) => ($('time').value = t));
+// 현재 시각 모드: 지금 시각으로 맞추고 30초마다 갱신 (해·조명·야간 불빛이 실제 시간을 따라감)
+watch((s) => s.timeAuto, (on) => {
+  $('timeAuto').checked = on;
+  clearInterval(timeTimer);
+  if (!on) return;
+  act.setTime(nowHours());
+  timeTimer = setInterval(() => act.setTime(nowHours()), 30_000);
+});
 watch((s) => s.quality, (q) => ($('quality').value = q));
+watch((s) => s.vz, (v) => ($('vz').value = String(v)));
+// 계절: 자동 = 오늘 날짜 (?season=spring|summer|autumn|winter 로 지정 가능)
+if (params.get('season') in SEASON_VALUE) act.setSeason(params.get('season'));
+watch((s) => s.season, (mode) => {
+  $('season').value = mode;
+  const v = mode in SEASON_VALUE ? SEASON_VALUE[mode] : seasonFromDate();
+  seasonUniform.value = v;
+  const d = new Date();
+  $('seasonInfo').textContent = mode === 'auto' ? `${d.getMonth() + 1}월 ${d.getDate()}일 · ${seasonLabel(v)}` : '';
+});
 watch((s) => s.renderRatio, (r) => ($('qualityInfo').textContent = `해상도 ×${r.toFixed(2)}`));
-watch((s) => s.busStatus, (t) => ($('busStatus').textContent = t));
 watch((s) => s.loading, (t) => { $('status').textContent = t ?? ''; $('status').style.display = t ? '' : 'none'; });
 
 // store → 렌더 설정 (장면 생성 전에도 적용 가능한 것)
@@ -352,26 +462,35 @@ function bindScene() {
     if (street) street.group.visible = L.street;
     if (traffic) traffic.group.visible = L.cars;
     if (rail) rail.visible = L.rail;
+    if (forest) forest.group.visible = L.forest && !L.contour; // 등고선 볼 때는 숲을 걷어냄
+    terrainInfo?.setContour?.(L.contour);
+    if (farTerrain) farTerrain.mesh.visible = L.forest;
     if (busLayer) {
       busLayer.routeLines.visible = L.routeLine;
       busLayer.group.visible = L.bus;
-      if (L.bus) busFeedCtl?.start();
-      else { busFeedCtl?.stop(); setFollow(null); }
+      if (L.bus) { if (busSim?.running || params.has('bussim')) busSim?.start(); else busFeedCtl?.start(); }
+      else { busFeedCtl?.stop(); busSim?.stop(); clearInterval(simRetry); setFollow(null); }
     }
   });
   watch((s) => s.carCount, (n) => traffic?.setCount(n));
   watch((s) => s.colorMode, (m) => { if (buildingMat) buildingMat.userData.uniforms.uRealistic.value = m === 'real' ? 1 : 0; });
   watch((s) => s.time, (t) => setTime(t));
+  watch((s) => s.quality, (q) => forest?.setQuality(q));
   if (busLayer) {
     const all = busLayer.routeIds;
-    watch((s) => s.routes, (ids) => {
-      const on = ids ? ids.filter((id) => all.includes(id)) : all;
-      for (const box of $('routes').querySelectorAll('input')) box.checked = on.includes(box.value);
-      busLayer.setEnabled(on);
-      busFeedCtl.setRoutes(on);
-    }, { equalityFn: shallowEq });
+    busLayer.setEnabled(all); // 노선 선택 목록 삭제 → 항상 전체 노선
+    busFeedCtl.setRoutes(all);
   }
   if (import.meta.env.DEV) window.__store = store;
+}
+
+/** 실시간 버스 위치를 받을 수 없을 때 모의 운행 */
+function startBusSim() {
+  if (!busSim || busSim.running || !store.getState().layers.bus) return;
+  busFeedCtl?.stop();
+  busSim.start();
+  clearInterval(simRetry);
+  if (!params.has('bussim')) simRetry = setInterval(() => busFeedCtl?.start(), 60_000); // 성공하면 onData 에서 모의 운행 종료
 }
 
 /** 따라가는 버스 (장면 객체는 여기, 차량번호는 store 에) */
@@ -437,7 +556,17 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     const hv = r && r !== selected?.r; // 선택된 건물은 선택 색 유지
     buildingMat.userData.uniforms.uHover.value.set(hv ? r.start : -1, hv ? r.start + r.count : -1);
   }
-  if (!r) { tip.style.display = 'none'; return; }
+  if (!r) {
+    // 지면: 해발 고도
+    const th = terrainMesh && terrainInfo?.elevationAt ? raycaster.intersectObject(terrainMesh)[0] : null;
+    if (!th) { tip.style.display = 'none'; return; }
+    const elev = terrainInfo.elevationAt(th.point.x, -th.point.z);
+    tip.innerHTML = `<div class="t">해발 ${Math.round(elev)} m</div><div><span class="k">황금동 최저 대비</span> +${Math.round(elev - terrainInfo.base)} m</div>`;
+    tip.style.display = 'block';
+    tip.style.left = `${Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.min(ev.clientY + 14, innerHeight - tip.offsetHeight - 8)}px`;
+    return;
+  }
   const p = r.props;
   const rows = [
     ['용도', useLabel(p) || '—'],
@@ -446,6 +575,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     p.structure && ['구조', p.structure],
     p.approved && ['사용승인', p.approved],
     p.pnu && ['PNU', p.pnu],
+    terrainInfo?.elevationAt && hit && ['지반 해발', `${Math.round(terrainInfo.elevationAt(hit.point.x, -hit.point.z))} m`],
     ['출처', p.source],
   ].filter(Boolean);
   tip.innerHTML = `<div class="t">${[p.name, p.dong].filter(Boolean).join(' ') || '건물'}</div>` +
@@ -474,6 +604,131 @@ const SHADOW_NEAR = { left: -320, right: 320, top: 320, bottom: -320, near: 10, 
 function setShadowFrustum(o) {
   Object.assign(sun.shadow.camera, o);
   sun.shadow.camera.updateProjectionMatrix();
+}
+
+function startAtPhotoStudio() {
+  if (!storefront || params.has('start')) return enterAvatar();
+  const d = storefront.boothDoor, n = storefront.normal;
+  enterAvatar(new THREE.Vector3(d.x, d.y, d.z));
+  player.camYaw = Math.atan2(n.x, n.z); // 카메라는 아바타 뒤(도로 쪽)
+  player.facing = player.camYaw + Math.PI; // 아바타는 가게 쪽
+  avatar.root.rotation.y = player.facing;
+  player.camPitch = 0.18;
+  player.camDist = 5;
+  parkProps(d, n);
+}
+
+/** 아바타 옆 보도에 오토바이(오른쪽) · 드론(왼쪽) 세워 두기. at = 아바타 위치, n = 가게 바깥 방향 */
+function parkProps(at, n) {
+  const side = new THREE.Vector3(n.z, 0, -n.x); // 벽을 따라 (바깥에서 볼 때 오른쪽)
+  const floorAt = (p) => player.probe(p.x, p.z, p.y + 0.5).floor;
+  if (bike) {
+    const bp = at.clone().addScaledVector(side, 2.0).addScaledVector(n, 0.4);
+    bp.y = floorAt(bp);
+    bike.park(bp, Math.atan2(side.x, side.z) + 0.35); // 벽과 나란히, 살짝 비스듬히
+  }
+  if (drone) {
+    const dp = at.clone().addScaledVector(side, -1.8).addScaledVector(n, 0.5);
+    dp.y = floorAt(dp);
+    dronePark = { pos: dp, yaw: Math.atan2(-n.x, n.z) + Math.PI * 0.25 };
+    showParkedDrone();
+  }
+}
+function showParkedDrone() {
+  if (!dronePark || drone.active) return;
+  const m = drone.model.root;
+  m.visible = true;
+  m.position.copy(dronePark.pos).setY(dronePark.pos.y + 0.35);
+  m.rotation.y = -dronePark.yaw;
+  drone.model.tilt.rotation.set(0, 0, 0);
+}
+
+// ───────────────────────── 오토바이 ─────────────────────────
+function rideBike() {
+  if (!bike || bike.riding) return;
+  if (drone?.active) exitDrone();
+  if (!player.active) enterAvatar();
+  // 오토바이가 멀리 있으면 아바타 옆으로 가져옴
+  if (bike.pos.distanceTo(player.pos) > 40) bike.park(player.pos.clone().add(new THREE.Vector3(1.5, 0, 0)), avatar.root.rotation.y);
+  player.active = false;
+  player.keys.clear();
+  player.route = null;
+  bike.mount();
+  act.setMode('bike');
+  avatar.root.visible = true;
+  $('btnBike').textContent = '오토바이 내리기 (B)';
+  $('btnBike').classList.add('on');
+  $('hudMode').textContent = '오토바이';
+}
+function leaveBike() {
+  if (!bike?.riding) return;
+  bike.park(bike.pos.clone(), bike.heading);
+  const side = new THREE.Vector3(Math.cos(bike.heading), 0, -Math.sin(bike.heading)); // 오른쪽
+  const p = bike.pos.clone().addScaledVector(side, -1.0);
+  player.placeAt(p.x, p.z);
+  player.camYaw = bike.heading + Math.PI;
+  player.facing = bike.heading;
+  player.active = true;
+  avatar.beacon.visible = true;
+  act.setMode('avatar');
+  $('btnBike').textContent = '오토바이 타기 (B)';
+  $('btnBike').classList.remove('on');
+}
+$('btnBike').onclick = (e) => { e.currentTarget.blur(); bike?.riding ? leaveBike() : rideBike(); };
+
+// ───────────────────────── 세워 둔 드론 조종 ─────────────────────────
+function flyParkedDrone() {
+  if (!drone || drone.active) return;
+  if (bike?.riding) leaveBike();
+  droneLaunch = player?.active ? { pos: player.pos.clone(), yaw: player.camYaw } : null;
+  enterDrone(dronePark ? { at: dronePark.pos, yaw: dronePark.yaw } : {});
+}
+
+// 오토바이 · 드론 · 사진관 문 위 안내 (아바타 모드에서 가까울 때)
+const propLabels = {};
+function makePropLabel(key, html, onClick, extra = '') {
+  const el = document.createElement('button');
+  el.className = `prop-label ${extra}`;
+  el.innerHTML = html;
+  el.style.display = 'none';
+  el.onclick = (e) => { e.stopPropagation(); el.blur(); onClick(); };
+  document.body.appendChild(el);
+  propLabels[key] = el;
+}
+makePropLabel('bike', '🏍 오토바이 타기<small>클릭 또는 B</small>', () => rideBike());
+makePropLabel('drone', '🚁 드론 조종<small>클릭 또는 G</small>', () => flyParkedDrone());
+makePropLabel('door', '🚪 증명사진 24 들어가기<small>클릭하면 걸어 들어갑니다 · 문 앞에서 W</small>', () => enterStudio(), 'door');
+function enterStudio() {
+  if (!storefront || !player) return;
+  if (bike?.riding) leaveBike();
+  if (!player.active) enterAvatar();
+  const inside = player.indoor;
+  const path = storefront.boothPath();
+  const n = storefront.normal, inYaw = Math.atan2(n.x, n.z); // 카메라가 바깥쪽 → 안을 바라봄
+  player.walkTo(inside ? [path[1], path[0]] : path, inside ? inYaw + Math.PI : inYaw); // 안에 있으면 나가기
+}
+const _lv = new THREE.Vector3();
+function placeLabel(el, pos, show) {
+  if (!show) { el.style.display = 'none'; return; }
+  _lv.copy(pos).project(camera);
+  if (_lv.z >= 1 || Math.abs(_lv.x) > 1.05 || Math.abs(_lv.y) > 1.05) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  el.style.transform = `translate(${(((_lv.x + 1) / 2) * innerWidth).toFixed(1)}px, ${(((1 - _lv.y) / 2) * innerHeight).toFixed(1)}px) translate(-50%, -100%)`;
+}
+function updatePropLabels() {
+  const on = !!player?.active;
+  const me = player?.pos;
+  if (bike) placeLabel(propLabels.bike, bike.pos.clone().setY(bike.pos.y + 1.7), on && !bike.riding && me.distanceTo(bike.pos) < 25);
+  if (dronePark) placeLabel(propLabels.drone, dronePark.pos.clone().setY(dronePark.pos.y + 1.6), on && !drone.active && me.distanceTo(dronePark.pos) < 25);
+  if (storefront) {
+    const near = on && storefront.boothDistance(me) < 7 && !player.route;
+    propLabels.door.innerHTML = player?.indoor ? '🚪 나가기<small>클릭하면 걸어 나갑니다</small>' : '🚪 증명사진 24 들어가기<small>클릭하면 걸어 들어갑니다 · 문 앞에서 W</small>';
+    if (near && player.indoor) { // 실내(1인칭)에서는 문이 뒤에 있으므로 화면 아래 가운데에
+      const el = propLabels.door;
+      el.style.display = '';
+      el.style.transform = `translate(${(innerWidth / 2).toFixed(0)}px, ${(innerHeight - 70).toFixed(0)}px) translate(-50%, -100%)`;
+    } else placeLabel(propLabels.door, storefront.boothDoorTop(), near);
+  }
 }
 
 function enterAvatar(point) {
@@ -521,11 +776,16 @@ addEventListener('keydown', (e) => {
   if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.code === 'Tab') {
     e.preventDefault();
-    player?.active ? exitAvatar() : enterAvatar();
+    if (bike?.riding) leaveBike();
+    else player?.active ? exitAvatar() : enterAvatar();
   } else if (e.code === 'KeyR' && !e.repeat && !drone?.active) {
     toggleRoadview();
   } else if (e.code === 'KeyG' && !e.repeat) {
-    drone?.active ? exitDrone() : enterDrone();
+    drone?.active ? exitDrone() : flyParkedDrone();
+  } else if (e.code === 'KeyB' && !e.repeat) {
+    bike?.riding ? leaveBike() : rideBike();
+  } else if ((e.code === 'KeyE' || e.code === 'Escape') && bike?.riding) {
+    leaveBike();
   } else if (e.code === 'Escape' && !player?.active && !drone?.active) {
     clearSelection();
   } else if (e.code === 'Escape') {
@@ -539,7 +799,9 @@ const START_DRONE = {};
 function enterDrone(opt = {}) {
   if (!drone || drone.active) return;
   exitAvatar();
-  if (opt === START_DRONE && storefront && !params.has('start')) {
+  if (opt.at) {
+    drone.spawn(opt.at, opt.yaw, 0.4); // 세워 둔 자리에서 이륙 (↑/Space 로 상승)
+  } else if (opt === START_DRONE && storefront && !params.has('start')) {
     // 상가 정면에서 도로 쪽으로 30 m 떨어진 상공, 기수는 상가를 향함
     const c = storefront.center, n = storefront.normal;
     const at = new THREE.Vector3(c.x + n.x * 30, 0, c.z + n.z * 30);
@@ -578,11 +840,19 @@ function exitDrone() {
   setShadowFrustum(SHADOW_WIDE);
   sun.target.position.copy(controls.target);
   $('droneHud').style.display = 'none';
-  $('btnDrone').textContent = '드론 뷰 (G)';
+  $('btnDrone').textContent = '드론 조종 (G)';
+  // 세워 둔 드론으로 날았으면: 드론은 제자리로, 아바타 모드로 복귀
+  if (droneLaunch) {
+    const L = droneLaunch;
+    droneLaunch = null;
+    enterAvatar(L.pos);
+    player.camYaw = L.yaw;
+  }
+  showParkedDrone();
 }
 $('btnDrone').onclick = (e) => {
   e.currentTarget.blur();
-  drone?.active ? exitDrone() : enterDrone();
+  drone?.active ? exitDrone() : flyParkedDrone();
 };
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 // 더블클릭: 그 지점으로 대시 (탐색 모드면 아바타 모드로 진입)
@@ -643,27 +913,7 @@ function rayBlocked(target, ignoreHit) {
 }
 
 // ───────────────────────── 버스 UI ─────────────────────────
-let chipHover = null;
-function renderRouteList(routes) {
-  $('routes').innerHTML = routes.map((r) => `<label title="${r.start} → ${r.end} · 황금동 정류소 ${r.stops}곳">
-      <input type="checkbox" value="${r.id}" checked /><span class="chip" style="background:${ROUTE_COLORS[r.type] ?? '#6b7280'}">${r.no}</span></label>`).join('');
-  $('routes').onmouseover = (e) => {
-    const id = e.target.closest('label')?.querySelector('input')?.value;
-    chipHover = id ?? null;
-    busLayer.setHighlight(chipHover ?? followBus?.route.id ?? null);
-  };
-  $('routes').onmouseleave = () => {
-    chipHover = null;
-    busLayer.setHighlight(followBus?.route.id ?? null);
-  };
-  $('routes').onchange = () => {
-    act.setRoutes([...$('routes').querySelectorAll('input:checked')].map((i) => i.value), busLayer.routeIds);
-  };
-}
-$('routesAll').onclick = () => {
-  if (!busLayer) return;
-  act.setRoutes(store.getState().routes ? busLayer.routeIds : [], busLayer.routeIds); // 일부만 켜져 있으면 전체 켜기, 전체면 모두 끄기
-};
+let chipHover = null; // (노선 칩 목록은 삭제됨)
 // 버스 클릭: 따라가기 (드래그와 구분)
 let downAt = null;
 renderer.domElement.addEventListener('pointerdown', (e) => (downAt = [e.clientX, e.clientY]));
@@ -881,11 +1131,22 @@ renderer.setAnimationLoop(() => {
     quality.snap(sun.target.position.copy(drone.pos));
     sun.position.copy(sunDir).multiplyScalar(2000).add(sun.target.position);
     const hd = drone.headingDeg;
-    $('dAlt').textContent = `${drone.agl.toFixed(0)} m`;
+    $('dAlt').textContent = terrainInfo?.elevationAt ? `${drone.agl.toFixed(0)} m · 해발 ${Math.round(terrainInfo.base + (drone.pos.y - drone.agl) / terrainInfo.vz + drone.agl)} m` : `${drone.agl.toFixed(0)} m`;
     $('dSpeed').textContent = `${Math.round(Math.hypot(drone.vel.x, drone.vel.z) * 3.6)} km/h`;
     $('dVs').textContent = `${drone.vel.y >= 0 ? '+' : ''}${drone.vel.y.toFixed(1)} m/s`;
     $('dHead').textContent = `${hd.toFixed(0).padStart(3, '0')}° ${DIRS[Math.round(hd / 45) % 8]}`;
     $('dCam').textContent = drone.camMode === 'fpv' ? `FPV · 짐벌 ${THREE.MathUtils.radToDeg(drone.gimbalPitch).toFixed(0)}° · 화각 ${camera.fov.toFixed(0)}°` : '추적 카메라';
+  } else if (bike?.riding) {
+    bike.update(dt, camera);
+    bike.seat(avatar.root);
+    avatar.update(dt, { speed: 0, grounded: true, flying: false, vy: 0, camDist: 6 });
+    avatar.ring.visible = false; // 오토바이 위에서는 발밑 표시 숨김
+    avatar.beacon.visible = false;
+    quality.snap(sun.target.position.copy(bike.pos));
+    sun.position.copy(sunDir).multiplyScalar(2000).add(sun.target.position);
+    $('hudMode').textContent = '오토바이 · E 내리기';
+    $('hudSpeed').textContent = `${Math.round(bike.kmh)} km/h`;
+    roadview?.follow(bike.pos.x, -bike.pos.z, ((Math.atan2(Math.sin(bike.heading), -Math.cos(bike.heading)) * 180) / Math.PI + 360) % 360);
   } else if (player?.active) {
     player.update(dt);
     const f = avatar.root.rotation.y; // 장면 방향 (sin f, cos f) → 방위
@@ -933,9 +1194,12 @@ renderer.setAnimationLoop(() => {
   roadview?.updateMarker(camera);
   street?.update(dt, buildingMat?.userData.uniforms.uNight.value ?? 0);
   storefront?.update(buildingMat?.userData.uniforms.uNight.value ?? 0);
+  storefront?.setInteriorView(player?.active ? player.pos : null, dt);
+  updatePropLabels();
   startMarker?.update(camera);
   traffic?.update(dt, buildingMat?.userData.uniforms.uNight.value ?? 0);
   rail?.update(dt, camera, buildingMat?.userData.uniforms.uNight.value ?? 0);
+  forest?.update(camera);
   if (busLayer) {
     busLayer.night = buildingMat?.userData.uniforms.uNight.value ?? 0;
     busLayer.update(dt, camera);
