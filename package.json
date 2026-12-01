@@ -12,10 +12,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@tanstack/query-core": "^5.108.4",
     "proj4": "^2.12.1",
     "shapefile": "^0.6.6",
     "three": "0.170.0",
-    "three-mesh-bvh": "0.8.3"
+    "three-mesh-bvh": "0.8.3",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "vite": "6.0.7"

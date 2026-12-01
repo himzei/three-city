@@ -201,9 +201,9 @@ export class BusLayer {
     // 표시 범위: bbox + 400m
     const [w, s] = project([bbox[0], bbox[1]]), [e, n] = project([bbox[2], bbox[3]]);
     this.area = [w - 400, s - 400, e + 400, n + 400];
-    this.enabled = new Set(bus.routes.map((r) => r.id));
+    this.routeIds = bus.routes.map((r) => r.id);
+    this.enabled = new Set(this.routeIds);
     this.interval = 20; // 서버 갱신 주기(초)
-    this.pollMs = 5000; // 브라우저 조회 주기 (서버 캐시만 읽으므로 API 호출 아님)
     this.status = '대기';
     this.onStatus = () => {};
     this.night = 0;
@@ -315,36 +315,22 @@ export class BusLayer {
     return e >= a[0] - extra && e <= a[2] + extra && n >= a[1] - extra && n <= a[3] + extra;
   }
 
-  async poll() {
-    if (!this.enabled.size || document.hidden) return;
-    try {
-      const res = await fetch(`/api/bus?routes=${[...this.enabled].join(',')}`);
-      const j = await res.json();
-      if (j.error) throw new Error(j.error);
-      this.interval = j.ttl || this.interval;
-      this.apply(j.buses);
-      const shown = [...this.buses.values()].filter((b) => !b.leaving).length;
-      const t = j.at ? new Date(j.at).toLocaleTimeString('ko-KR', { hour12: false }) : '—';
-      this.status = j.ready < j.total
-        ? `노선 위치 불러오는 중 ${j.ready}/${j.total}…`
-        : `황금동 ${shown}대 · 전체 운행 ${j.buses.length}대 · ${t} 기준 · API ${j.calls}회`;
-      if (j.errors?.length) this.status += ` · 오류 ${j.errors.length}건 (${j.errors[0]})`;
-    } catch (e) {
-      this.status = `조회 실패: ${e.message}`;
-    }
+  /** /api/bus 응답 반영 (조회·재시도·주기는 queries.js 의 TanStack Query 가 담당) */
+  receive(j) {
+    this.interval = j.ttl || this.interval;
+    this.apply(j.buses);
+    const shown = [...this.buses.values()].filter((b) => !b.leaving).length;
+    const t = j.at ? new Date(j.at).toLocaleTimeString('ko-KR', { hour12: false }) : '—';
+    this.status = j.ready < j.total
+      ? `노선 위치 불러오는 중 ${j.ready}/${j.total}…`
+      : `황금동 ${shown}대 · 전체 운행 ${j.buses.length}대 · ${t} 기준 · API ${j.calls}회`;
+    if (j.errors?.length) this.status += ` · 오류 ${j.errors.length}건 (${j.errors[0]})`;
     this.onStatus(this.status);
   }
 
-  start() {
-    this.stop();
-    this.poll();
-    this.timer = setInterval(() => this.poll(), this.pollMs);
-    this.visHandler = () => !document.hidden && this.poll();
-    document.addEventListener('visibilitychange', this.visHandler);
-  }
-  stop() {
-    clearInterval(this.timer);
-    if (this.visHandler) document.removeEventListener('visibilitychange', this.visHandler);
+  fail(err) {
+    this.status = `조회 실패: ${err?.message ?? err}`;
+    this.onStatus(this.status);
   }
 
   apply(list) {
@@ -494,7 +480,6 @@ export class BusLayer {
     this.enabled = new Set(ids);
     this.setHighlight(this.highlighted);
     for (const st of this.buses.values()) if (!this.enabled.has(st.route.id)) st.leaving = true;
-    this.poll();
   }
 
   /** 레이캐스트로 버스 선택. 직접 맞지 않으면 화면상 radius(px) 이내 가장 가까운 버스 (움직이는 대상용) */

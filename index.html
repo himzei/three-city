@@ -142,8 +142,10 @@
       <label><input type="checkbox" id="tgCars" checked /> 차량 (승용차·택시)</label>
       <label class="indent">대수 <span id="carCountV" class="muted-n">260</span><input type="range" id="carCount" min="0" max="1000" step="20" value="260" /></label>
       <label><input type="checkbox" id="tgAO" checked /> 앰비언트 오클루전</label>
+      <label>화질 <select id="quality"><option value="high">고화질</option><option value="balanced">균형</option><option value="performance">성능</option></select> <span id="qualityInfo" class="muted-n"></span></label>
       <label>색상 <select id="mode"><option value="real">사실적</option><option value="use">용도별</option></select></label>
       <label>시간 <span id="timev">—</span><input type="range" id="time" min="5" max="21" step="0.25" value="15.5" /></label>
+      <button id="btnReset" class="link" title="저장된 화면 설정을 기본값으로">설정 초기화</button>
     </div>
     <div class="bus">
       <div class="bus-head"><label><input type="checkbox" id="tgBus" checked /> 실시간 버스</label><label class="sub-tg"><input type="checkbox" id="tgRouteLine" checked /> 노선 경로</label><button id="routesAll" class="link">전체</button></div>
