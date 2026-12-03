@@ -195,6 +195,9 @@ let traffic = null, roadview = null, startMarker = null, street = null, storefro
 let terrainInfo = null, busStops = [], busRoutes = new Map(), selected = null, flyAnim = null;
 const avatar = createAvatar();
 avatar.root.scale.setScalar(2 / 3); // 키 약 1.27 m
+if (import.meta.env.DEV) window.__avatar = avatar;
+// 사람 모델(GLB, Mixamo 리그 · 걷기/오토바이 애니메이션) — 불러오기 전까지는 절차적 아바타
+avatar.loadModel('/models/man_avatar.glb').catch((e) => console.warn('아바타 모델 로드 실패, 기본 아바타 사용', e));
 avatar.root.visible = false;
 scene.add(avatar.root);
 const status = (t) => store.getState().setLoading(t);
@@ -276,6 +279,7 @@ async function load() {
   const onCarHit = (hit, impact) => traffic?.bump(hit.car, hit.nx, hit.nz, impact);
   bike = new Motorbike({ scene, probe: (x, z, y) => player.probe(x, z, y), contact, carHit, onCarHit });
   Object.assign(drone, { contact, carHit, onCarHit });
+  Object.assign(player, { carHit, onCarHit }); // 아바타도 차에 부딪힘
   if (import.meta.env.DEV) window.__drone = drone;
   if (import.meta.env.DEV) window.__bike = bike;
   if (import.meta.env.DEV) window.__storefront = storefront;
@@ -697,6 +701,7 @@ function makePropLabel(key, html, onClick, extra = '') {
 }
 makePropLabel('bike', '🏍 오토바이 타기<small>클릭 또는 B</small>', () => rideBike());
 makePropLabel('drone', '🚁 드론 조종<small>클릭 또는 G</small>', () => flyParkedDrone());
+makePropLabel('kiosk', '📸 증명사진 찍기<small>키오스크 카메라로 촬영합니다</small>', () => takeIdPhoto(), 'door');
 makePropLabel('door', '🚪 증명사진 24 들어가기<small>클릭하면 걸어 들어갑니다 · 문 앞에서 W</small>', () => enterStudio(), 'door');
 function enterStudio() {
   if (!storefront || !player) return;
@@ -707,6 +712,103 @@ function enterStudio() {
   const n = storefront.normal, inYaw = Math.atan2(n.x, n.z); // 카메라가 바깥쪽 → 안을 바라봄
   player.walkTo(inside ? [path[1], path[0]] : path, inside ? inYaw + Math.PI : inYaw); // 안에 있으면 나가기
 }
+// ───────────────────────── 사진 찍기 ─────────────────────────
+let photo = null; // 진행 중인 촬영 { kind, t, ... }
+let photoBackdrop = null; // 증명사진 배경막
+let captureCb = null; // 다음 렌더 직후 화면을 읽을 콜백
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function flash() {
+  const f = $('flash');
+  f.style.transition = 'none'; f.style.opacity = '1';
+  requestAnimationFrame(() => { f.style.transition = 'opacity 0.6s ease-out'; f.style.opacity = '0'; });
+}
+const capture = () => new Promise((resolve) => (captureCb = resolve));
+function showPhoto(url, caption, name) {
+  $('photoImg').src = url;
+  $('photoCap').textContent = caption;
+  $('photoSave').href = url;
+  $('photoSave').download = name;
+  $('photoCard').style.display = 'block';
+}
+$('photoClose').onclick = () => ($('photoCard').style.display = 'none');
+
+/** 사진관 키오스크: 카메라 앞에 서서 3·2·1 → 플래시 → 증명사진(3:4) */
+async function takeIdPhoto() {
+  if (photo || !storefront || !player?.active) return;
+  const k = storefront.boothKiosk();
+  photo = { kind: 'id' };
+  const toKiosk = Math.atan2(k.lens.x - k.stand.x, k.lens.z - k.stand.z);
+  player.walkTo([k.stand], toKiosk + Math.PI);
+  for (let i = 0; i < 80 && player.route; i++) await sleep(50);
+  player.frozen = true;
+  player.facing = toKiosk; // 카메라를 바라봄
+  player.showSelf = true;
+  player.cameraOverride = true;
+  // 촬영용 배경막 (연회색, 아바타 뒤 0.9 m) — 촬영하는 동안만
+  const back = new THREE.Vector3(k.stand.x - k.lens.x, 0, k.stand.z - k.lens.z).normalize();
+  if (!photoBackdrop) {
+    photoBackdrop = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 2.4), new THREE.MeshStandardMaterial({ color: '#dfe7ee', roughness: 0.9, emissive: '#dfe7ee', emissiveIntensity: 0.55 }));
+    scene.add(photoBackdrop);
+  }
+  photoBackdrop.position.copy(k.stand).addScaledVector(back, 0.9).setY(k.stand.y + 1.2);
+  photoBackdrop.lookAt(k.lens.x, photoBackdrop.position.y, k.lens.z);
+  photoBackdrop.visible = true;
+  photo.cam = () => {
+    const head = player.pos.clone().add(new THREE.Vector3(0, 1.1, 0)); // 키 1.27 m 의 얼굴 높이
+    camera.position.set(k.lens.x, head.y + 0.03, k.lens.z); // 눈높이에서 정면으로
+    camera.lookAt(head.x, head.y - 0.05, head.z);
+    camera.fov = 30;
+    camera.updateProjectionMatrix();
+  };
+  const cd = $('countdown');
+  for (const n of ['3', '2', '1']) { cd.textContent = n; cd.style.display = 'block'; await sleep(800); }
+  cd.style.display = 'none';
+  flash();
+  const shot = await capture();
+  // 가운데 3:4 로 잘라 증명사진 크기(300×400)로
+  const img = new Image();
+  img.src = shot;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = 300; c.height = 400;
+  const sw = img.height * 0.75 * 0.7, sh = sw / 0.75; // 얼굴·어깨가 차도록 조금 확대
+  const cx = c.getContext('2d');
+  cx.fillStyle = '#e8eef3'; cx.fillRect(0, 0, 300, 400);
+  cx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2 - sh * 0.03, sw, sh, 0, 0, 300, 400); // 머리 위 여백 확보
+  showPhoto(c.toDataURL('image/jpeg', 0.92), '증명사진 24 · 황금점 — 촬영 완료', 'id-photo.jpg');
+  await sleep(600);
+  camera.fov = 42; camera.updateProjectionMatrix();
+  player.cameraOverride = false;
+  player.showSelf = false;
+  player.frozen = false;
+  photoBackdrop.visible = false;
+  photo = null;
+}
+
+/** 야외: 아바타가 사진 찍는 동작(TakePhoto) → 찰칵 → 지금 화면 저장 */
+async function takeSnapshot() {
+  if (photo) return;
+  if (bike?.riding) leaveBike();
+  if (drone?.active) { flash(); const url = await capture(); showPhoto(url, '드론 촬영', 'drone-photo.jpg'); return; }
+  if (!player?.active) { flash(); const url = await capture(); showPhoto(url, '황금동', 'photo.jpg'); return; }
+  if (player.indoor) return takeIdPhoto();
+  photo = { kind: 'snap' };
+  player.frozen = true;
+  player.route = null;
+  const done = avatar.playOnce('TakePhoto');
+  // 휴대폰을 들어 올린 순간(애니메이션 2.6초 지점)에 찰칵 — 느린 컴퓨터에서도 동작에 맞춤
+  if (avatar.isGlb) for (let i = 0; i < 600 && avatar.busy && avatar.onceTime < 2.6; i++) await sleep(30);
+  else await sleep(300);
+  flash();
+  const url = await capture();
+  await done;
+  player.frozen = false;
+  photo = null;
+  const d = new Date();
+  showPhoto(url, `황금동 · ${d.getMonth() + 1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, 'hwanggeum-photo.jpg');
+}
+$('btnPhoto').onclick = (e) => { e.currentTarget.blur(); takeSnapshot(); };
+
 const _lv = new THREE.Vector3();
 function placeLabel(el, pos, show) {
   if (!show) { el.style.display = 'none'; return; }
@@ -723,6 +825,15 @@ function updatePropLabels() {
   if (storefront) {
     const near = on && storefront.boothDistance(me) < 7 && !player.route;
     propLabels.door.innerHTML = player?.indoor ? '🚪 나가기<small>클릭하면 걸어 나갑니다</small>' : '🚪 증명사진 24 들어가기<small>클릭하면 걸어 들어갑니다 · 문 앞에서 W</small>';
+    // 키오스크 앞: 증명사진 찍기 (실내에서 키오스크 3 m 안)
+    const k = storefront.boothKiosk();
+    const kNear = on && player.indoor && !photo && Math.hypot(me.x - k.stand.x, me.z - k.stand.z) < 3;
+    if (kNear) {
+      const el = propLabels.kiosk;
+      el.style.display = '';
+      el.style.transform = `translate(${(innerWidth / 2).toFixed(0)}px, ${(innerHeight - 140).toFixed(0)}px) translate(-50%, -100%)`;
+    } else propLabels.kiosk.style.display = 'none';
+    if (photo) { propLabels.door.style.display = 'none'; return; }
     if (near && player.indoor) { // 실내(1인칭)에서는 문이 뒤에 있으므로 화면 아래 가운데에
       const el = propLabels.door;
       el.style.display = '';
@@ -784,6 +895,8 @@ addEventListener('keydown', (e) => {
     drone?.active ? exitDrone() : flyParkedDrone();
   } else if (e.code === 'KeyB' && !e.repeat) {
     bike?.riding ? leaveBike() : rideBike();
+  } else if (e.code === 'KeyP' && !e.repeat) {
+    takeSnapshot();
   } else if ((e.code === 'KeyE' || e.code === 'Escape') && bike?.riding) {
     leaveBike();
   } else if (e.code === 'Escape' && !player?.active && !drone?.active) {
@@ -1138,8 +1251,8 @@ renderer.setAnimationLoop(() => {
     $('dCam').textContent = drone.camMode === 'fpv' ? `FPV · 짐벌 ${THREE.MathUtils.radToDeg(drone.gimbalPitch).toFixed(0)}° · 화각 ${camera.fov.toFixed(0)}°` : '추적 카메라';
   } else if (bike?.riding) {
     bike.update(dt, camera);
-    bike.seat(avatar.root);
-    avatar.update(dt, { speed: 0, grounded: true, flying: false, vy: 0, camDist: 6 });
+    bike.seat(avatar.root, avatar.sitHip);
+    avatar.update(dt, { speed: 0, grounded: true, flying: false, vy: 0, camDist: 6, sit: !bike.crashed });
     avatar.ring.visible = false; // 오토바이 위에서는 발밑 표시 숨김
     avatar.beacon.visible = false;
     quality.snap(sun.target.position.copy(bike.pos));
@@ -1204,6 +1317,8 @@ renderer.setAnimationLoop(() => {
     busLayer.night = buildingMat?.userData.uniforms.uNight.value ?? 0;
     busLayer.update(dt, camera);
   }
+  if (photo?.cam) photo.cam(); // 키오스크 촬영 시점
   quality.frame(dt);
   composer.render();
+  if (captureCb) { const cb = captureCb; captureCb = null; cb(renderer.domElement.toDataURL('image/jpeg', 0.92)); } // 렌더 직후에 읽어야 빈 화면이 아님
 });

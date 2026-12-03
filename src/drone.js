@@ -11,9 +11,9 @@ import { resolve, Shake } from './physics.js';
  */
 export const DRONE = {
   speed: 30, // m/s (108 km/h)
-  boost: 90, // Shift (324 km/h)
+  boost: 138.9, // Shift (500 km/h)
   climb: 16,
-  climbBoost: 40,
+  climbBoost: 60,
   yawRate: 1.5, // rad/s
   maxAGL: 600,
 };
@@ -284,6 +284,7 @@ export class Drone {
       const q = this.pos.clone().addScaledVector(dir, t / len);
       if (this.probe(q.x, q.z, q.y).blocked) { desired.copy(this.pos).addScaledVector(dir, Math.max(t - step, 1) / len); break; }
     }
+    this.camPos.addScaledVector(this.vel, dt); // 고속(500 km/h)에서도 뒤처지지 않게 드론 속도만큼 먼저 이동
     this.camPos.lerp(desired, 1 - Math.exp(-8 * dt));
     const g = this.heightAt(this.camPos.x, -this.camPos.z) + 0.5;
     if (this.camPos.y < g) this.camPos.y = g;

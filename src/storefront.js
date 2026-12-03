@@ -370,6 +370,12 @@ function buildBoothInterior({ A, dir, N, ground, u0, u1, y0, y1 }) {
       return [w2(um, 1.4), w2(um, -0.8), w2(cx, -1.9)]; // 실내 앞쪽에 서서 키오스크 2대 · 거울이 함께 보이게
     },
     doorWorld() { return new THREE.Vector3((doorA + doorB) / 2, y0 + hh + 0.25, 0.1).applyQuaternion(group.quaternion).add(group.position); },
+    /** 키오스크 카메라 렌즈 · 촬영 위치(키오스크 앞 1.3 m) · 화면 (장면 좌표) */
+    kiosk() {
+      const w2 = (u, y, v) => new THREE.Vector3(u, y, v).applyQuaternion(group.quaternion).add(group.position);
+      const [kx, kz] = kiosks[0];
+      return { lens: w2(kx, 1.58, kz + 0.3), stand: w2(kx, 0, kz + 1.55), screen: w2(kx, 1.22, kz + 0.3) };
+    },
     distance(p) {
       const [u, v] = toLocal(p.x, -p.z);
       return Math.hypot(Math.max(0, u0 - u, u - u1), v > 0 ? v : 0);
@@ -696,6 +702,7 @@ export function createStorefront({ lonlat, colliders, roads, heightAt, shop }) {
     boothPath: () => booth.path(),
     boothDoorTop: () => booth.doorWorld(),
     boothDistance: (p) => booth.distance(p),
+    boothKiosk: () => booth.kiosk(),
     /** 실내 충돌 (Player.probe 에서 건물 충돌보다 먼저 확인) */
     probeInterior: (x, n, y) => booth.probe(x, n, y),
     /** 증명사진 24 문 앞 · 실내 가운데 (장면 좌표) */

@@ -32,6 +32,16 @@
     .prop-label small { display: block; font-weight: 500; font-size: 10.5px; opacity: 0.85; }
     .btn.bike { width: 100%; margin-top: 6px; border-color: #c8102e88; background: #3a1016; color: #ffd0d6; }
     .btn.bike:hover, .btn.bike.on { background: #5a1820; }
+    .btn.photo { width: 100%; margin-top: 6px; border-color: #7cc7ff66; background: #10263a; color: #cfe9ff; }
+    .btn.photo:hover { background: #17344f; }
+    #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 5; transition: opacity 0.5s ease-out; }
+    #countdown { position: fixed; left: 50%; top: 16%; transform: translate(-50%, -50%); z-index: 5; font: 900 120px/1 system-ui, sans-serif; color: #fff; text-shadow: 0 4px 24px #000a; pointer-events: none; display: none; }
+    #photoCard { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; background: #fff; color: #222; padding: 16px 16px 12px; border-radius: 10px; box-shadow: 0 12px 40px #000a; display: none; text-align: center; font: 13px system-ui, sans-serif; }
+    #photoCard img { display: block; border: 1px solid #ddd; max-width: min(56vw, 640px); max-height: 60vh; margin: 0 auto; }
+    #photoCard .cap { margin: 10px 0 8px; font-weight: 700; color: #0aa84f; }
+    #photoCard .row { display: flex; gap: 8px; justify-content: center; }
+    #photoCard a, #photoCard button { padding: 6px 14px; border-radius: 6px; border: 1px solid #0aa84f; background: #0aa84f; color: #fff; font: 600 13px system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+    #photoCard button { background: #fff; color: #0aa84f; }
     .start-label { position: fixed; left: 0; top: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; padding: 4px 11px 5px;
       border: 1px solid #ff8a80; border-radius: 8px; background: rgba(183, 28, 28, 0.92); color: #fff; font: inherit; cursor: pointer;
       white-space: nowrap; line-height: 1.25; box-shadow: 0 2px 8px #0008; will-change: transform; margin-top: -6px; }
@@ -142,9 +152,13 @@
     </div>
     <div class="btns"><button id="btnAvatar" class="btn">아바타 모드 (Tab)</button><button id="btnDrone" class="btn">드론 조종 (G)</button></div>
     <button id="btnBike" class="btn bike">오토바이 타기 (B)</button>
+    <button id="btnPhoto" class="btn photo">📷 사진 찍기 (P)</button>
     <button id="btnRoadview" class="btn rv">카카오 로드뷰 (R)</button>
   </div>
   <div id="tip" class="panel"></div>
+  <div id="flash"></div>
+  <div id="countdown"></div>
+  <div id="photoCard"><img id="photoImg" alt="사진" /><div class="cap" id="photoCap"></div><div class="row"><a id="photoSave" download="photo.jpg">저장</a><button id="photoClose">닫기</button></div></div>
   <aside id="detail" class="panel" style="display:none"></aside>
   <section id="roadview" class="panel" style="display:none">
     <header><b>카카오 로드뷰</b><span id="rvCoord" class="muted"></span><span class="sp"></span>

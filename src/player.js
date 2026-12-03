@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Shake } from './physics.js';
 
 // 이동 속도 (m/s)
 export const SPEED = { walk: 5, run: 25, fly: 40, flyBoost: 150 };
@@ -56,6 +57,11 @@ export class Player {
     this.heightAt = heightAt;
     this.grid = new ColliderGrid(colliders);
     this.interiors = []; // (x, n, y) => { floor, blocked } | null
+    this.carHit = null; // 차량 접촉 (x, y, z, r) — 외부에서 주입
+    this.onCarHit = null; // (hit, 충돌 속도) 차에 충격 전달
+    this.stagger = 0; // 차에 치여 비틀거리는 시간 (조작 불가)
+    this.shake = new Shake();
+    this.carHits = 0;
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.facing = 0;
@@ -207,8 +213,10 @@ export class Player {
       }
     } else {
       // 카메라 기준 이동 방향
-      const fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-      const side = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+      if (this.stagger > 0) this.stagger -= dt;
+      const ctl = this.stagger <= 0 && !this.frozen; // 치인 직후 · 촬영 중에는 조작 불가
+      const fwd = ctl ? (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) : 0;
+      const side = ctl ? (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) : 0;
       const sy = Math.sin(this.camYaw), cy = Math.cos(this.camYaw);
       let mx = -sy * fwd + cy * side, mz = -cy * fwd - sy * side;
       // 자동 걷기 (walkTo): 키를 누르지 않을 때만 다음 지점으로
@@ -231,7 +239,7 @@ export class Player {
       if (ml > 0) { mx /= ml; mz /= ml; }
 
       const top = this.flying ? (boost ? SPEED.flyBoost : SPEED.fly) : boost ? SPEED.run : SPEED.walk;
-      const accel = this.flying ? 4 : this.grounded ? 12 : 3; // 공중에서는 방향 전환이 둔함
+      const accel = this.stagger > 0 ? (this.grounded ? 4 : 0.3) : this.flying ? 4 : this.grounded ? 12 : 3; // 공중에서는 방향 전환이 둔함, 치이면 미끄러짐
       const a = 1 - Math.exp(-accel * dt);
       this.vel.x += (mx * top - this.vel.x) * a;
       this.vel.z += (mz * top - this.vel.z) * a;
@@ -253,6 +261,30 @@ export class Player {
         else if (!this.probe(this.pos.x + dx, this.pos.z, y).blocked) { this.pos.x += dx; this.vel.z *= 0.5; }
         else if (!this.probe(this.pos.x, this.pos.z + dz, y).blocked) { this.pos.z += dz; this.vel.x *= 0.5; }
         else { this.vel.x = 0; this.vel.z = 0; break; }
+      }
+
+      // 차량 충돌: 서 있는 차는 벽처럼 막고, 달리는 차에 치이면 튕겨 날아감
+      const hit = !this.flying && this.carHit?.(this.pos.x, this.pos.y + 0.6, this.pos.z, RADIUS);
+      if (hit) {
+        this.pos.x += hit.nx * hit.depth;
+        this.pos.z += hit.nz * hit.depth;
+        const car = hit.car, cf = { x: Math.sin(car.yaw), z: Math.cos(car.yaw) };
+        const carIn = (cf.x * hit.nx + cf.z * hit.nz) * car.v; // 차가 아바타 쪽으로 오는 속도 (법선 = 차 → 아바타)
+        if (car.v > 2.5 && carIn > 1 && this.stagger <= 0) {
+          const v = car.v;
+          this.vel.x = hit.nx * (2.5 + v * 0.55) + cf.x * v * 0.45;
+          this.vel.z = hit.nz * (2.5 + v * 0.55) + cf.z * v * 0.45;
+          this.vel.y = 2.5 + v * 0.22;
+          this.grounded = false;
+          this.stagger = 1.4;
+          this.route = null;
+          this.carHits++;
+          this.shake.hit(v);
+          this.onCarHit?.(hit, v);
+        } else {
+          const vn = this.vel.x * hit.nx + this.vel.z * hit.nz; // 차 쪽으로 가는 속도만 제거
+          if (vn < 0) { this.vel.x -= vn * hit.nx; this.vel.z -= vn * hit.nz; }
+        }
       }
 
       // 수직 이동 + 바닥
@@ -281,7 +313,7 @@ export class Player {
     d = Math.atan2(Math.sin(d), Math.cos(d));
     r.rotation.y += d * (1 - Math.exp(-12 * dt));
     r.position.copy(this.pos);
-    this.avatar.update(dt, { speed: this.speed, grounded: this.grounded, flying: this.flying || !!this.dash, vy: this.vel.y, camDist: this.camDist });
+    this.avatar.update(dt, { speed: this.stagger > 0 ? 0 : this.speed, grounded: this.grounded, flying: this.flying || !!this.dash, vy: this.vel.y, camDist: this.camDist, hurt: this.stagger > 0 });
 
     // 실내(증명사진 24 등)에 들어가면 1인칭: 좁은 방에서 3인칭 카메라가 벽에 막히므로 눈높이에서 봄
     const indoor = !!this.probe(this.pos.x, this.pos.z, this.pos.y).inside;
@@ -289,7 +321,8 @@ export class Player {
       this.indoor = indoor;
       if (indoor) this.camPitch = Math.min(this.camPitch, 0.1);
     }
-    r.visible = !indoor;
+    r.visible = !indoor || !!this.showSelf; // 실내 1인칭에서는 숨김 (촬영 때는 보임)
+    if (this.cameraOverride) return null; // 외부(촬영)에서 카메라를 잡고 있음
     if (indoor) {
       const eye = new THREE.Vector3(this.pos.x, this.pos.y + EYE, this.pos.z);
       const cp = Math.cos(this.camPitch);
@@ -321,6 +354,7 @@ export class Player {
     const g = this.heightAt(cam.position.x, -cam.position.z) + 0.6;
     if (cam.position.y < g) cam.position.y = g;
     cam.lookAt(target);
+    this.shake.apply(cam, dt);
     return target;
   }
 

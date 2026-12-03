@@ -4,10 +4,10 @@ import { resolve, Shake } from './physics.js';
 /**
  * 오토바이
  *  W/↑ 가속 · S/↓ 브레이크(정지 후 후진) · A/D/←/→ 조향 · Shift 고속 · E/Esc 내리기
- *  최고 60 km/h (Shift 100 km/h). 건물에 부딪히면 멈추고, 지면·옥상 높이를 따라감.
+ *  최고 120 km/h (Shift 300 km/h). 건물에 부딪히면 멈추고, 지면·옥상 높이를 따라감.
  *  앞 방향 = (sin h, cos h) (장면 x, z), 모델은 +z 가 앞
  */
-const BIKE = { vmax: 16.7, vboost: 27.8, acc: 6, brake: 10, drag: 0.6, steer: 1.9, reverse: 3 };
+const BIKE = { vmax: 33.3, vboost: 83.3, acc: 7, accBoost: 14, brake: 14, drag: 0.6, steer: 1.9, reverse: 3 }; // 최고 120 km/h · Shift 300 km/h
 
 function createBikeModel() {
   const root = new THREE.Group();
@@ -118,7 +118,7 @@ export class Motorbike {
     const vmax = boost ? BIKE.vboost : BIKE.vmax;
     const ctl = this.crash <= 0; // 넘어져 있으면 조작 불가
     if (!ctl) { this.crash -= dt; this.speed *= Math.exp(-2.5 * dt); }
-    else if (up) this.speed = Math.min(vmax, this.speed + BIKE.acc * (boost ? 1.4 : 1) * dt);
+    else if (up) this.speed = Math.min(vmax, this.speed + (boost ? BIKE.accBoost : BIKE.acc) * dt);
     else if (down) this.speed = this.speed > 0.2 ? Math.max(0, this.speed - BIKE.brake * dt) : Math.max(-BIKE.reverse, this.speed - BIKE.acc * 0.5 * dt);
     else this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), (BIKE.drag + Math.abs(this.speed) * 0.04) * dt);
     if (this.speed > vmax) this.speed = Math.max(vmax, this.speed - BIKE.brake * dt);
@@ -159,7 +159,7 @@ export class Motorbike {
     for (const w of this.model.wheels) w.rotation.x += (this.speed * dt) / 0.39;
 
     // 추적 카메라 (속도가 빠르면 조금 더 멀리)
-    const back = 5.5 + Math.abs(this.speed) * 0.08;
+    const back = 5.5 + Math.min(Math.abs(this.speed), 40) * 0.08 + Math.max(0, Math.abs(this.speed) - 40) * 0.04;
     const want = this.pos.clone().addScaledVector(f, -back).add(new THREE.Vector3(0, 2.3, 0));
     this.camPos.lerp(want, 1 - Math.exp(-5 * dt));
     camera.position.copy(this.camPos);
@@ -182,7 +182,7 @@ export class Motorbike {
   get crashed() { return this.crash > 0; }
 
   /** 아바타를 안장 위에 (기울기 따라감) */
-  seat(avatarRoot) {
+  seat(avatarRoot, hip = null) {
     if (this.crash > 0) {
       // 넘어지면 아바타는 옆으로 튕겨 나가 누움
       const side = new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading)).multiplyScalar(-this.crashSide * 1.3);
@@ -191,8 +191,15 @@ export class Motorbike {
       return;
     }
     const t = this.model.lean.rotation.z;
-    avatarRoot.position.copy(this.pos).add(new THREE.Vector3(0, 0.5, 0)).addScaledVector(this.forward, -0.25);
     avatarRoot.rotation.set(0, this.heading, 0);
     avatarRoot.rotateZ(t);
+    if (hip) {
+      // GLB 아바타: 오토바이 자세의 엉덩이가 안장(높이 0.95 m, 중심에서 0.36 m 뒤)에 오도록
+      const seat = this.pos.clone().add(new THREE.Vector3(0, 0.95, 0)).addScaledVector(this.forward, -0.36);
+      avatarRoot.position.copy(seat).sub(hip.clone().applyQuaternion(avatarRoot.quaternion));
+      return;
+    }
+    // 절차적 아바타: 엉덩이(허리 높이 0.63 m)가 안장 위에 오도록
+    avatarRoot.position.copy(this.pos).add(new THREE.Vector3(0, 0.33, 0)).addScaledVector(this.forward, -0.3);
   }
 }
